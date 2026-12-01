@@ -1,15 +1,29 @@
 require('dotenv').config();
-const { auth, db } = require('../config/firebase-admin');
-const [uid, role] = process.argv.slice(2);
-if (!uid || !['Student', 'Faculty', 'Admin'].includes(role)) {
-  console.error('Usage: npm run set-role -- <firebase-uid> Student|Faculty|Admin');
+const { query, pool } = require('../config/db');
+
+const [identifier, role] = process.argv.slice(2);
+if (!identifier || !['Student', 'Faculty', 'Admin'].includes(role)) {
+  console.error('Usage: npm run set-role -- <email-or-user-id> Student|Faculty|Admin');
   process.exitCode = 1;
+  pool.end();
 } else {
   (async () => {
-    const user = await auth.getUser(uid);
-    await auth.setCustomUserClaims(uid, { ...user.customClaims, role });
-    await auth.revokeRefreshTokens(uid);
-    await db.collection('users').doc(uid).set({ role }, { merge: true });
-    console.log('Role updated. The user must sign out and sign in again.');
-  })().catch(error => { console.error(error.message); process.exitCode = 1; });
+    const result = await query(
+      `UPDATE users
+       SET role = $1, token_version = token_version + 1
+       WHERE id = $2 OR LOWER(email) = LOWER($2)
+       RETURNING id, email, role`,
+      [role, identifier]
+    );
+    if (result.rows.length === 0) {
+      throw new Error(`No user found for "${identifier}".`);
+    }
+    const updated = result.rows[0];
+    console.log(`Updated ${updated.email} (${updated.id}) to ${updated.role}. Existing sessions revoked.`);
+  })()
+    .catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    })
+    .finally(() => pool.end());
 }

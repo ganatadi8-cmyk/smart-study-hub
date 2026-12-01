@@ -1,114 +1,112 @@
-const { db } = require('../config/firebase-admin');
+const crypto = require('node:crypto');
+const { query, withTransaction } = require('../config/db');
 
-// Fetch all discussions
+function formatDiscussion(row) {
+  return {
+    id: row.id,
+    user: row.user_name,
+    role: row.user_role,
+    question: row.question,
+    timestamp: row.created_at,
+    replies: Array.isArray(row.replies) ? row.replies : [],
+  };
+}
+
 const getDiscussions = async (req, res) => {
   try {
-    const snapshot = await db.collection('discussions').get();
-    const discussions = [];
-
-    snapshot.forEach((doc) => {
-      discussions.push({
-        id: doc.id,
-        ...doc.data()
-      });
-    });
-
-    // Sort by chronological order (newest first)
-    discussions.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-
-    res.status(200).json(discussions);
+    const result = await query(
+      `SELECT id, user_name, user_role, question, replies, created_at
+       FROM discussions
+       ORDER BY created_at DESC`
+    );
+    res.status(200).json(result.rows.map(formatDiscussion));
   } catch (error) {
-    console.error("Error fetching discussions:", error);
-    res.status(500).json({ error: "Failed to load discussions" });
+    console.error('Error fetching discussions:', error);
+    res.status(500).json({ error: 'Failed to load discussions' });
   }
 };
 
-// Post a new question thread
 const postDiscussion = async (req, res) => {
   try {
     const { question } = req.body || {};
-    
     if (typeof question !== 'string' || !question.trim() || question.trim().length > 4000) {
-      return res.status(400).json({ error: "Question must be a non-empty string up to 4,000 characters." });
+      return res.status(400).json({ error: 'Question must be a non-empty string up to 4,000 characters.' });
     }
-
-    // Require authentication
     if (!req.user || !req.user.uid) {
-      return res.status(401).json({ error: "Unauthorized" });
+      return res.status(401).json({ error: 'Unauthorized' });
     }
 
-    const userSnap = await db.collection('users').doc(req.user.uid).get();
-    const userData = userSnap.exists ? userSnap.data() : { name: req.user.name || "Anonymous", role: req.user.role || "Student" };
+    const id = crypto.randomUUID();
+    const userName = req.user.name || 'Anonymous';
+    const userRole = req.user.role || 'Student';
+    const createdAt = new Date().toISOString();
 
-    const newDiscussion = {
-      user: userData.name || "Anonymous",
-      role: userData.role || "Student",
-      question: question.trim(),
-      timestamp: new Date().toISOString(),
-      replies: []
-    };
+    const inserted = await query(
+      `INSERT INTO discussions (id, user_id, user_name, user_role, question, replies, created_at)
+       VALUES ($1, $2, $3, $4, $5, '[]'::jsonb, $6)
+       RETURNING id, user_name, user_role, question, replies, created_at`,
+      [id, req.user.uid, userName, userRole, question.trim(), createdAt]
+    );
 
-    const docRef = db.collection('discussions').doc();
-    await docRef.set(newDiscussion);
-    
-    res.status(201).json({ 
-      message: 'Discussion posted', 
-      discussion: { id: docRef.id, ...newDiscussion } 
+    res.status(201).json({
+      message: 'Discussion posted',
+      discussion: formatDiscussion(inserted.rows[0]),
     });
   } catch (error) {
-    console.error("Error posting discussion:", error);
-    res.status(500).json({ error: "Failed to post discussion" });
+    console.error('Error posting discussion:', error);
+    res.status(500).json({ error: 'Failed to post discussion' });
   }
 };
 
-// Reply to an existing thread
 const replyToDiscussion = async (req, res) => {
   try {
     const { id } = req.params;
     const { message } = req.body || {};
 
     if (typeof message !== 'string' || !message.trim() || message.trim().length > 4000) {
-      return res.status(400).json({ error: "Reply message must be a non-empty string up to 4,000 characters." });
+      return res.status(400).json({ error: 'Reply message must be a non-empty string up to 4,000 characters.' });
     }
-
     if (!req.user || !req.user.uid) {
-      return res.status(401).json({ error: "Unauthorized" });
+      return res.status(401).json({ error: 'Unauthorized' });
     }
-
-    const docRef = db.collection('discussions').doc(id);
-    const userSnap = await db.collection('users').doc(req.user.uid).get();
-    const userData = userSnap.exists ? userSnap.data() : { name: req.user.name || "Anonymous", role: req.user.role || "Student" };
 
     const newReply = {
       id: `reply_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-      user: userData.name || "Anonymous",
-      role: userData.role || "Student",
+      user: req.user.name || 'Anonymous',
+      role: req.user.role || 'Student',
       message: message.trim(),
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     };
 
-    const saved = await db.runTransaction(async (tx) => {
-      const docSnap = await tx.get(docRef);
-      if (!docSnap.exists) return false;
-      const discussionData = docSnap.data();
-      const replies = Array.isArray(discussionData.replies) ? [...discussionData.replies, newReply] : [newReply];
-      tx.set(docRef, { replies }, { merge: true });
+    const saved = await withTransaction(async (client) => {
+      const existing = await client.query(
+        'SELECT replies FROM discussions WHERE id = $1 FOR UPDATE',
+        [id]
+      );
+      if (existing.rows.length === 0) return false;
+      const replies = Array.isArray(existing.rows[0].replies)
+        ? [...existing.rows[0].replies, newReply]
+        : [newReply];
+      await client.query('UPDATE discussions SET replies = $1::jsonb WHERE id = $2', [
+        JSON.stringify(replies),
+        id,
+      ]);
       return true;
     });
 
     if (!saved) {
-      return res.status(404).json({ error: "Discussion thread not found" });
+      return res.status(404).json({ error: 'Discussion thread not found' });
     }
 
-    res.status(201).json({ message: "Reply posted successfully", reply: newReply });
+    res.status(201).json({ message: 'Reply posted successfully', reply: newReply });
   } catch (error) {
-    console.error("Error replying to discussion:", error);
-    res.status(500).json({ error: "Failed to post reply" });
+    console.error('Error replying to discussion:', error);
+    res.status(500).json({ error: 'Failed to post reply' });
   }
 };
 
 module.exports = {
   getDiscussions,
   postDiscussion,
-  replyToDiscussion
+  replyToDiscussion,
 };

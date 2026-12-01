@@ -25,9 +25,9 @@ const Signup = () => {
       setError('');
       setLoading(true);
       await signup(email, password, name);
-      navigate('/verify-email');
+      navigate('/dashboard');
     } catch (err) {
-      setError('Failed to create an account. ' + err.message);
+      setError(err.message || 'Failed to create an account.');
       console.error(err);
     } finally {
       setLoading(false);

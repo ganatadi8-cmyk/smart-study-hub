@@ -1,15 +1,73 @@
-export const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '');
-export const apiUrl = path => `${API_BASE_URL}${path}`;
+const TOKEN_KEY = 'smart_study_hub_token';
+
+export const API_BASE_URL = (
+  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:5000/api' : '/api')
+).replace(/\/$/, '');
+
+export const apiUrl = (path) => `${API_BASE_URL}${path}`;
+
+export const getStoredToken = () => {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+};
+
+export const setStoredToken = (token) => {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Ignore storage errors in restricted browser contexts.
+  }
+};
+
 export async function fetchBranches() {
   const response = await fetch(apiUrl('/resources/branches'));
   if (!response.ok) throw new Error('Failed to load branches. Please try again.');
   return response.json();
 }
-export async function loadProfile(user) {
-  const response = await fetch(apiUrl('/users/profile'), {
-    headers: { Authorization: `Bearer ${await user.getIdToken()}` },
+
+export async function apiSignup({ name, email, password }) {
+  const response = await fetch(apiUrl('/auth/signup'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, email, password }),
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Failed to load profile.');
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'Failed to create account.');
+  return data;
+}
+
+export async function apiLogin({ email, password }) {
+  const response = await fetch(apiUrl('/auth/login'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'Failed to sign in.');
+  return data;
+}
+
+export async function apiLogout(token) {
+  if (!token) return;
+  await fetch(apiUrl('/auth/logout'), {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  }).catch(() => {});
+}
+
+export async function loadProfile(token) {
+  const response = await fetch(apiUrl('/users/profile'), {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const err = new Error(data.error || 'Failed to load profile.');
+    err.status = response.status;
+    throw err;
+  }
   return data;
 }

@@ -1,217 +1,624 @@
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { Readable } = require('node:stream');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
-const records = new Map();
-const files = new Map();
-let sequence = 0;
-let queue = Promise.resolve();
-let base;
+
+const state = {
+  users: new Map(),
+  resources: new Map(),
+  tests: new Map(),
+  testAttempts: new Map(),
+  discussions: new Map(),
+  aiRateLimits: new Map(),
+};
+
+let txQueue = Promise.resolve();
+let dbUnavailable = false;
 let server;
-let transactionUnavailable = false;
-const snapshot = key => ({ id: key.split('/').at(-1), exists: records.has(key), data: () => structuredClone(records.get(key)) });
-const ref = key => ({
-  id: key.split('/').at(-1), key,
-  get: async () => snapshot(key),
-  set: async (data, options) => records.set(key, options?.merge ? { ...records.get(key), ...data } : structuredClone(data)),
-  delete: async () => records.delete(key),
-  update: async data => records.set(key, { ...records.get(key), ...data })
-});
-const db = {
-  collection(name) {
-    const filters = [];
-    const query = {
-      doc: id => ref(`${name}/${id || `generated-${++sequence}`}`),
-      where(field, operator, value) { filters.push([field, value]); return query; },
-      async get() {
-        const entries = [...records.keys()].filter(key => key.startsWith(`${name}/`) && filters.every(([field, value]) => records.get(key)[field] === value));
-        return { forEach: callback => entries.forEach(key => callback(snapshot(key))) };
-      }
-    };
-    return query;
-  },
-  runTransaction(callback) {
-    if (transactionUnavailable) return Promise.reject(new Error('database unavailable'));
-    const result = queue.then(async () => {
-      const writes = [];
-      const value = await callback({ get: reference => reference.get(), set: (...args) => writes.push(args) });
-      for (const [reference, data, options] of writes) await reference.set(data, options);
-      return value;
-    });
-    queue = result.catch(() => {});
-    return result;
+let limiterServer;
+let base;
+let limiterBase;
+
+function normalizeSql(sql) {
+  return sql.replace(/\s+/g, ' ').trim();
+}
+
+async function runSql(sql, params = []) {
+  if (dbUnavailable) throw new Error('database unavailable');
+  const q = normalizeSql(sql);
+
+  if (q === 'SELECT 1') return { rows: [{ '?column?': 1 }] };
+
+  // USERS
+  if (q.startsWith('SELECT id FROM users WHERE email = $1')) {
+    const row = [...state.users.values()].find((u) => u.email === params[0]);
+    return { rows: row ? [{ id: row.id }] : [] };
   }
-};
-const tokens = {
-  student: { uid: 'student-1', name: 'Student One', email: 'student@example.com', email_verified: true },
-  faculty: { uid: 'faculty-1', role: 'Faculty', email_verified: true },
-  admin: { uid: 'admin-1', role: 'Admin', email_verified: true },
-  unverified: { uid: 'unverified', role: 'Faculty', email_verified: false }
-};
-const fakeConfig = {
-  db,
-  auth: {
-    async verifyIdToken(token, revoked) {
-      assert.equal(revoked, true, 'revocation checking must be enabled');
-      if (!tokens[token]) throw new Error('invalid token');
-      return { ...tokens[token] };
-    },
-    async deleteUser() {}
+  if (q.startsWith('INSERT INTO users')) {
+    const [id, name, email, password_hash, created_at] = params;
+    if ([...state.users.values()].some((u) => u.email === email)) {
+      throw Object.assign(new Error('duplicate email'), { code: '23505' });
+    }
+    const row = {
+      id,
+      name,
+      email,
+      password_hash,
+      role: 'Student',
+      email_verified: true,
+      test_score: 0,
+      resources_uploaded: 0,
+      token_version: 0,
+      created_at,
+    };
+    state.users.set(id, row);
+    return { rows: [{ ...row }] };
+  }
+  if (q.includes('FROM users WHERE email = $1')) {
+    const row = [...state.users.values()].find((u) => u.email === params[0]);
+    return { rows: row ? [{ ...row }] : [] };
+  }
+  if (q.startsWith('UPDATE users SET token_version = token_version + 1 WHERE id = $1')) {
+    const row = state.users.get(params[0]);
+    if (row) row.token_version += 1;
+    return { rows: [] };
+  }
+  if (q.includes('FROM users WHERE id = $1')) {
+    const row = state.users.get(params[0]);
+    return { rows: row ? [{ ...row }] : [] };
+  }
+  if (q.includes('FROM users ORDER BY created_at DESC')) {
+    const rows = [...state.users.values()]
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+      .map((r) => ({ ...r }));
+    return { rows };
+  }
+  if (q.startsWith('DELETE FROM users WHERE id = $1')) {
+    const existed = state.users.delete(params[0]);
+    return { rows: existed ? [{ id: params[0] }] : [] };
+  }
+  if (q.includes("FROM users WHERE role = 'Student'")) {
+    return {
+      rows: [...state.users.values()]
+        .filter((u) => u.role === 'Student')
+        .map((u) => ({ ...u })),
+    };
+  }
+  if (q.startsWith('UPDATE users SET resources_uploaded = resources_uploaded + 1 WHERE id = $1')) {
+    const u = state.users.get(params[0]);
+    if (u) u.resources_uploaded += 1;
+    return { rows: [] };
+  }
+  if (q.startsWith('UPDATE users SET resources_uploaded = GREATEST(0, resources_uploaded - 1) WHERE id = $1')) {
+    const u = state.users.get(params[0]);
+    if (u) u.resources_uploaded = Math.max(0, u.resources_uploaded - 1);
+    return { rows: [] };
+  }
+  if (q.startsWith('UPDATE users SET test_score = test_score + $1 WHERE id = $2')) {
+    const u = state.users.get(params[1]);
+    if (u) u.test_score += Number(params[0]);
+    return { rows: [] };
+  }
+
+  // RESOURCES
+  if (q.startsWith('INSERT INTO resources')) {
+    const [
+      id,
+      title,
+      branch,
+      subject,
+      type,
+      description,
+      video_url,
+      file_name,
+      mime_type,
+      file_data,
+      uploaded_by,
+      created_at,
+    ] = params;
+    const row = {
+      id,
+      title,
+      branch,
+      subject,
+      type,
+      description,
+      video_url,
+      file_name,
+      mime_type,
+      file_data: file_data ? Buffer.from(file_data) : null,
+      uploaded_by,
+      rating: 0,
+      rating_count: 0,
+      created_at,
+    };
+    state.resources.set(id, row);
+    return { rows: [{ ...row }] };
+  }
+  if (q.startsWith('SELECT id, uploaded_by FROM resources WHERE id = $1')) {
+    const r = state.resources.get(params[0]);
+    return { rows: r ? [{ id: r.id, uploaded_by: r.uploaded_by }] : [] };
+  }
+  if (q.startsWith('DELETE FROM resources WHERE id = $1')) {
+    state.resources.delete(params[0]);
+    return { rows: [] };
+  }
+  if (q.startsWith('SELECT rating, rating_count FROM resources WHERE id = $1')) {
+    const r = state.resources.get(params[0]);
+    return { rows: r ? [{ rating: r.rating, rating_count: r.rating_count }] : [] };
+  }
+  if (q.startsWith('UPDATE resources SET rating = $1, rating_count = $2 WHERE id = $3')) {
+    const r = state.resources.get(params[2]);
+    if (r) {
+      r.rating = params[0];
+      r.rating_count = params[1];
+    }
+    return { rows: [] };
+  }
+  if (q.startsWith('SELECT file_name, mime_type, file_data FROM resources WHERE id = $1')) {
+    const r = state.resources.get(params[0]);
+    return {
+      rows: r ? [{ file_name: r.file_name, mime_type: r.mime_type, file_data: r.file_data }] : [],
+    };
+  }
+  if (q.includes('FROM resources WHERE id = $1')) {
+    const r = state.resources.get(params[0]);
+    return { rows: r ? [{ ...r }] : [] };
+  }
+  if (q.includes('FROM resources')) {
+    let rows = [...state.resources.values()];
+    if (q.includes('branch = $1') && q.includes('type = $2')) {
+      rows = rows.filter((r) => r.branch === params[0] && r.type === params[1]);
+    } else if (q.includes('branch = $1')) {
+      rows = rows.filter((r) => r.branch === params[0]);
+    } else if (q.includes('type = $1')) {
+      rows = rows.filter((r) => r.type === params[0]);
+    }
+    rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    return { rows: rows.map((r) => ({ ...r })) };
+  }
+
+  // TESTS & ATTEMPTS
+  if (q.startsWith('SELECT id, subject, branch, questions FROM tests')) {
+    let rows = [...state.tests.values()];
+    if (q.includes('WHERE branch = $1')) {
+      rows = rows.filter((t) => t.branch === params[0]);
+    }
+    return { rows: rows.map((t) => structuredClone(t)) };
+  }
+  if (q.startsWith('SELECT result FROM test_attempts WHERE id = $1')) {
+    const a = state.testAttempts.get(params[0]);
+    return { rows: a ? [{ result: structuredClone(a.result) }] : [] };
+  }
+  if (q.startsWith('SELECT questions FROM tests WHERE id = $1')) {
+    const t = state.tests.get(params[0]);
+    return { rows: t ? [{ questions: structuredClone(t.questions) }] : [] };
+  }
+  if (q.startsWith('INSERT INTO test_attempts')) {
+    const [id, user_id, test_id, resultJson, submitted_at] = params;
+    if (state.testAttempts.has(id)) return { rows: [] };
+    state.testAttempts.set(id, {
+      id,
+      user_id,
+      test_id,
+      result: JSON.parse(resultJson),
+      submitted_at,
+    });
+    return { rows: [{ id }] };
+  }
+
+  // DISCUSSIONS
+  if (q.includes('FROM discussions ORDER BY created_at DESC')) {
+    const rows = [...state.discussions.values()]
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+      .map((d) => structuredClone(d));
+    return { rows };
+  }
+  if (q.startsWith('INSERT INTO discussions')) {
+    const [id, user_id, user_name, user_role, question, created_at] = params;
+    const row = { id, user_id, user_name, user_role, question, replies: [], created_at };
+    state.discussions.set(id, row);
+    return { rows: [structuredClone(row)] };
+  }
+  if (q.startsWith('SELECT replies FROM discussions WHERE id = $1')) {
+    const d = state.discussions.get(params[0]);
+    return { rows: d ? [{ replies: structuredClone(d.replies) }] : [] };
+  }
+  if (q.startsWith('UPDATE discussions SET replies = $1::jsonb WHERE id = $2')) {
+    const d = state.discussions.get(params[1]);
+    if (d) d.replies = JSON.parse(params[0]);
+    return { rows: [] };
+  }
+
+  // AI RATE LIMITS
+  if (q.startsWith('SELECT key, window_id, count FROM ai_rate_limits')) {
+    const keys = params[0] || [];
+    return {
+      rows: keys.map((k) => state.aiRateLimits.get(k)).filter(Boolean).map((r) => ({ ...r })),
+    };
+  }
+  if (q.startsWith('INSERT INTO ai_rate_limits')) {
+    const [key, window_id, count] = params;
+    state.aiRateLimits.set(key, { key, window_id, count });
+    return { rows: [] };
+  }
+
+  throw new Error(`Unhandled test SQL: ${q}`);
+}
+
+const fakeDb = {
+  pool: { end: async () => {} },
+  ensureSchema: async () => {
+    if (dbUnavailable) throw new Error('database unavailable');
   },
-  storage: { bucket: () => ({ file: key => ({
-    async save(buffer) { files.set(key, Buffer.from(buffer)); },
-    async delete() { files.delete(key); },
-    createReadStream() { return Readable.from(files.get(key) || Buffer.alloc(0)); }
-  }) }) }
+  query: (sql, params) => runSql(sql, params),
+  withTransaction(callback) {
+    if (dbUnavailable) return Promise.reject(new Error('database unavailable'));
+    const next = txQueue.then(() => callback({ query: (sql, params) => runSql(sql, params) }));
+    txQueue = next.catch(() => {});
+    return next;
+  },
 };
-const configPath = require.resolve('../config/firebase-admin');
-require.cache[configPath] = { id: configPath, filename: configPath, loaded: true, exports: fakeConfig };
+
+process.env.DATABASE_URL = 'postgresql://user:pass@localhost:5432/testdb';
+process.env.JWT_SECRET = 'test-jwt-secret-key-for-unit-tests';
 process.env.PUBLIC_API_URL = 'http://localhost:5000/api';
-process.env.FIREBASE_STORAGE_BUCKET = 'test-bucket';
 process.env.AI_REQUESTS_PER_HOUR = '2';
 process.env.AI_GLOBAL_REQUESTS_PER_HOUR = '3';
 delete process.env.OPENAI_API_KEY;
+
+const dbPath = require.resolve('../config/db');
+require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: fakeDb };
+
+const { signToken } = require('../utils/auth');
 const app = require('../server');
-// Exercise the real rate-limit middleware without any paid upstream calls.
+
 const limiterApp = require('express')();
-limiterApp.use((req, res, next) => { req.user = { uid: req.headers['x-test-user'] || 'one' }; next(); });
-limiterApp.post('/', require('../middleware/aiRateLimit').aiRateLimit, (req, res) => res.json({ ok: true }));
-let limiterServer;
-let limiterBase;
+limiterApp.use((req, res, next) => {
+  req.user = { uid: req.headers['x-test-user'] || 'one' };
+  next();
+});
+limiterApp.post('/', require('../middleware/aiRateLimit').aiRateLimit, (req, res) =>
+  res.json({ ok: true })
+);
+
+function tokenFor(uid) {
+  return signToken(state.users.get(uid));
+}
+
 before(async () => {
   server = app.listen(0, '127.0.0.1');
-  await new Promise(resolve => server.once('listening', resolve));
+  await new Promise((resolve) => server.once('listening', resolve));
   base = `http://127.0.0.1:${server.address().port}/api`;
+
   limiterServer = limiterApp.listen(0, '127.0.0.1');
-  await new Promise(resolve => limiterServer.once('listening', resolve));
+  await new Promise((resolve) => limiterServer.once('listening', resolve));
   limiterBase = `http://127.0.0.1:${limiterServer.address().port}`;
 });
+
 after(async () => {
-  await Promise.all([server, limiterServer].map(instance => new Promise(resolve => instance.close(resolve))));
+  await Promise.all(
+    [server, limiterServer].map((instance) => new Promise((resolve) => instance.close(resolve)))
+  );
 });
+
 beforeEach(() => {
-  records.clear(); files.clear(); transactionUnavailable = false;
-  records.set('users/student-1', { name: 'Student One', role: 'Student', testScore: 0 });
-  records.set('tests/test-1', { subject: 'DSA', branch: 'CSE', instructorNotes: 'secret', questions: [
-    { question: 'LIFO structure?', options: ['Stack', 'Queue'], correctAnswer: 'Stack', explanation: 'secret explanation' }
-  ] });
+  state.users.clear();
+  state.resources.clear();
+  state.tests.clear();
+  state.testAttempts.clear();
+  state.discussions.clear();
+  state.aiRateLimits.clear();
+  dbUnavailable = false;
+
+  const now = new Date().toISOString();
+  state.users.set('student-1', {
+    id: 'student-1',
+    name: 'Student One',
+    email: 'student@example.com',
+    password_hash: 'unused',
+    role: 'Student',
+    email_verified: true,
+    test_score: 0,
+    resources_uploaded: 0,
+    token_version: 0,
+    created_at: now,
+  });
+  state.users.set('faculty-1', {
+    id: 'faculty-1',
+    name: 'Faculty One',
+    email: 'faculty@example.com',
+    password_hash: 'unused',
+    role: 'Faculty',
+    email_verified: true,
+    test_score: 0,
+    resources_uploaded: 0,
+    token_version: 0,
+    created_at: now,
+  });
+  state.users.set('admin-1', {
+    id: 'admin-1',
+    name: 'Admin One',
+    email: 'admin@example.com',
+    password_hash: 'unused',
+    role: 'Admin',
+    email_verified: true,
+    test_score: 0,
+    resources_uploaded: 0,
+    token_version: 0,
+    created_at: now,
+  });
+  state.users.set('unverified', {
+    id: 'unverified',
+    name: 'Unverified Faculty',
+    email: 'unverified@example.com',
+    password_hash: 'unused',
+    role: 'Faculty',
+    email_verified: false,
+    test_score: 0,
+    resources_uploaded: 0,
+    token_version: 0,
+    created_at: now,
+  });
+
+  state.tests.set('test-1', {
+    id: 'test-1',
+    subject: 'DSA',
+    branch: 'CSE',
+    questions: [
+      {
+        question: 'LIFO structure?',
+        options: ['Stack', 'Queue'],
+        correctAnswer: 'Stack',
+        explanation: 'secret explanation',
+      },
+    ],
+  });
 });
+
 async function request(route, { token, body, method = 'GET' } = {}) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  return fetch(`${base}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  return fetch(`${base}${route}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
 }
+
 function form({ name = 'notes.pdf', content = '%PDF-1.7\n%%EOF', type = 'Notes', videoURL } = {}) {
   const data = new FormData();
-  for (const [key, value] of Object.entries({ title: 'Notes', subject: 'DSA', branch: 'CSE', description: 'Study notes', type })) data.set(key, value);
+  for (const [key, value] of Object.entries({
+    title: 'Notes',
+    subject: 'DSA',
+    branch: 'CSE',
+    description: 'Study notes',
+    type,
+  })) {
+    data.set(key, value);
+  }
   if (name) data.set('file', new Blob([content], { type: 'application/pdf' }), name);
   if (videoURL) data.set('videoURL', videoURL);
   return data;
 }
-const upload = (body, token = 'faculty') => fetch(`${base}/resources/upload-resource`, { method: 'POST', body, headers: { Authorization: `Bearer ${token}` } });
 
-test('missing, forged admin, arbitrary and revoked tokens are rejected', async () => {
-  for (const token of [undefined, 'mock_token_Admin', 'invalid-token', 'revoked-token']) {
+const upload = (body, uid = 'faculty-1') =>
+  fetch(`${base}/resources/upload-resource`, {
+    method: 'POST',
+    body,
+    headers: { Authorization: `Bearer ${tokenFor(uid)}` },
+  });
+
+test('signup and login create Student accounts with hashed passwords and valid JWTs', async () => {
+  const signupRes = await request('/auth/signup', {
+    method: 'POST',
+    body: { name: 'Ganapathi Tadi', email: 'Gana@Example.com', password: 'password123', role: 'Admin' },
+  });
+  assert.equal(signupRes.status, 201);
+  const signed = await signupRes.json();
+  assert.equal(signed.user.role, 'Student');
+  assert.equal(signed.user.email, 'gana@example.com');
+  assert.ok(signed.token);
+
+  const profileRes = await request('/users/profile', { token: signed.token });
+  assert.equal(profileRes.status, 200);
+  assert.equal((await profileRes.json()).name, 'Ganapathi Tadi');
+
+  const badLogin = await request('/auth/login', {
+    method: 'POST',
+    body: { email: 'gana@example.com', password: 'wrong-password' },
+  });
+  assert.equal(badLogin.status, 401);
+
+  const goodLogin = await request('/auth/login', {
+    method: 'POST',
+    body: { email: 'gana@example.com', password: 'password123' },
+  });
+  assert.equal(goodLogin.status, 200);
+  const loggedIn = await goodLogin.json();
+  assert.ok(loggedIn.token);
+
+  await request('/auth/logout', { method: 'POST', token: loggedIn.token });
+  assert.equal((await request('/users/profile', { token: loggedIn.token })).status, 401);
+});
+
+test('missing, forged and invalid tokens are rejected', async () => {
+  for (const token of [undefined, 'mock_token_Admin', 'invalid-token', 'a.b.c']) {
     assert.equal((await request('/users', { token })).status, 401);
   }
 });
+
 test('student cannot access administrator users list', async () => {
-  assert.equal((await request('/users', { token: 'student' })).status, 403);
-  assert.equal((await request('/users', { token: 'admin' })).status, 200);
+  assert.equal((await request('/users', { token: tokenFor('student-1') })).status, 403);
+  const adminRes = await request('/users', { token: tokenFor('admin-1') });
+  assert.equal(adminRes.status, 200);
+  const list = await adminRes.json();
+  assert.ok(list.every((u) => u.password_hash === undefined));
 });
-test('profile persists identity, trusts claims and preserves existing scores', async () => {
-  records.set('users/student-1', { role: 'Admin', testScore: 70 });
-  const response = await request('/users/profile', { token: 'student' });
-  assert.equal(response.status, 200);
-  const profile = await response.json();
-  assert.equal(profile.role, 'Student');
-  assert.equal(profile.testScore, 70);
-  assert.equal(records.get('users/student-1').email, 'student@example.com');
-});
-test('new profile is persisted with student defaults', async () => {
-  records.delete('users/student-1');
-  await request('/users/profile', { token: 'student' });
-  assert.equal(records.get('users/student-1').testScore, 0);
-  assert.equal(records.get('users/student-1').role, 'Student');
-});
+
 test('test listing contains neither answers nor instructor fields', async () => {
   const response = await request('/tests');
   const [data] = await response.json();
   assert.deepEqual(Object.keys(data).sort(), ['branch', 'id', 'questions', 'subject']);
   assert.deepEqual(data.questions, [{ question: 'LIFO structure?', options: ['Stack', 'Queue'] }]);
 });
+
 test('concurrent submissions and retries award points only once', async () => {
-  const responses = await Promise.all(Array.from({ length: 6 }, () => request('/tests/test-1/submit', { method: 'POST', token: 'student', body: { answers: { 0: 'Stack' } } })));
-  const bodies = await Promise.all(responses.map(response => response.json()));
-  assert.equal(bodies.filter(body => !body.alreadySubmitted).length, 1);
-  assert.equal(records.get('users/student-1').testScore, 10);
-  assert.equal([...records.keys()].filter(key => key.startsWith('testAttempts/')).length, 1);
-  const retry = await request('/tests/test-1/submit', { method: 'POST', token: 'student', body: { answers: { 0: 'Queue' } } });
+  const studentToken = tokenFor('student-1');
+  const responses = await Promise.all(
+    Array.from({ length: 6 }, () =>
+      request('/tests/test-1/submit', {
+        method: 'POST',
+        token: studentToken,
+        body: { answers: { 0: 'Stack' } },
+      })
+    )
+  );
+  const bodies = await Promise.all(responses.map((response) => response.json()));
+  assert.equal(bodies.filter((body) => !body.alreadySubmitted).length, 1);
+  assert.equal(state.users.get('student-1').test_score, 10);
+  assert.equal(state.testAttempts.size, 1);
+
+  const retry = await request('/tests/test-1/submit', {
+    method: 'POST',
+    token: studentToken,
+    body: { answers: { 0: 'Queue' } },
+  });
   assert.equal((await retry.json()).score, 10);
 });
+
 test('invalid answers and non-student submissions do not add scores', async () => {
+  const studentToken = tokenFor('student-1');
   for (const answers of [null, [], {}, { 0: 'not an option' }, { 0: 'Stack', 1: 'extra' }]) {
-    assert.equal((await request('/tests/test-1/submit', { method: 'POST', token: 'student', body: { answers } })).status, 400);
+    assert.equal(
+      (await request('/tests/test-1/submit', { method: 'POST', token: studentToken, body: { answers } })).status,
+      400
+    );
   }
-  assert.equal((await request('/tests/test-1/submit', { method: 'POST', token: 'faculty', body: { answers: { 0: 'Stack' } } })).status, 403);
-  assert.equal(records.get('users/student-1').testScore, 0);
+  assert.equal(
+    (
+      await request('/tests/test-1/submit', {
+        method: 'POST',
+        token: tokenFor('faculty-1'),
+        body: { answers: { 0: 'Stack' } },
+      })
+    ).status,
+    403
+  );
+  assert.equal(state.users.get('student-1').test_score, 0);
 });
+
 test('missing test returns 404 without creating an attempt', async () => {
-  assert.equal((await request('/tests/missing/submit', { method: 'POST', token: 'student', body: { answers: { 0: 'Stack' } } })).status, 404);
-  assert.equal([...records.keys()].filter(key => key.startsWith('testAttempts/')).length, 0);
+  assert.equal(
+    (
+      await request('/tests/missing/submit', {
+        method: 'POST',
+        token: tokenFor('student-1'),
+        body: { answers: { 0: 'Stack' } },
+      })
+    ).status,
+    404
+  );
+  assert.equal(state.testAttempts.size, 0);
 });
+
 test('student and unverified faculty uploads fail before storing a file', async () => {
-  assert.equal((await upload(form(), 'student')).status, 403);
+  assert.equal((await upload(form(), 'student-1')).status, 403);
   assert.equal((await upload(form(), 'unverified')).status, 403);
-  assert.equal(files.size, 0);
+  assert.equal(state.resources.size, 0);
 });
+
 test('unsupported extensions and mismatched file content are rejected', async () => {
-  for (const payload of [form({ name: 'attack.html' }), form({ content: '<html>not a PDF</html>' }), form({ name: 'slides.pptx' })]) {
+  for (const payload of [
+    form({ name: 'attack.html' }),
+    form({ content: '<html>not a PDF</html>' }),
+    form({ name: 'slides.pptx' }),
+  ]) {
     assert.equal((await upload(payload)).status, 400);
   }
-  assert.equal(files.size, 0);
+  assert.equal(state.resources.size, 0);
 });
+
 test('oversized upload is rejected', async () => {
   assert.equal((await upload(form({ content: Buffer.alloc(10 * 1024 * 1024 + 1) }))).status, 413);
-  assert.equal(files.size, 0);
+  assert.equal(state.resources.size, 0);
 });
-test('verified faculty upload persists in storage and downloads as an attachment', async () => {
+
+test('verified faculty upload persists in PostgreSQL and downloads as an attachment', async () => {
   const response = await upload(form());
   assert.equal(response.status, 201);
   const { id, resource } = await response.json();
   assert.equal(resource.uploadedBy, 'faculty-1');
-  assert.equal(files.size, 1);
+  assert.equal(state.resources.size, 1);
+  assert.equal(state.users.get('faculty-1').resources_uploaded, 1);
+
   const download = await request(`/resources/${id}/file`);
   assert.equal(download.status, 200);
   assert.match(download.headers.get('content-disposition'), /^attachment/);
   assert.equal(download.headers.get('x-content-type-options'), 'nosniff');
   assert.match(await download.text(), /^%PDF-/);
-  assert.equal((await request(`/resources/${id}`, { token: 'student', method: 'DELETE' })).status, 403);
-  assert.equal((await request(`/resources/${id}`, { token: 'faculty', method: 'DELETE' })).status, 200);
-  assert.equal(files.size, 0);
+
+  assert.equal(
+    (await request(`/resources/${id}`, { token: tokenFor('student-1'), method: 'DELETE' })).status,
+    403
+  );
+  assert.equal(
+    (await request(`/resources/${id}`, { token: tokenFor('faculty-1'), method: 'DELETE' })).status,
+    200
+  );
+  assert.equal(state.resources.size, 0);
+  assert.equal(state.users.get('faculty-1').resources_uploaded, 0);
 });
+
 test('video links require HTTPS and cannot include files', async () => {
   assert.equal((await upload(form({ name: null, type: 'Video', videoURL: 'javascript:alert(1)' }))).status, 400);
   assert.equal((await upload(form({ type: 'Video', videoURL: 'https://example.com/video' }))).status, 400);
   assert.equal((await upload(form({ name: null, type: 'Video', videoURL: 'https://example.com/video' }))).status, 201);
 });
+
 test('AI blocks unsigned and unverified requests', async () => {
   assert.equal((await request('/ai/chat', { method: 'POST', body: { messages: [] } })).status, 401);
-  assert.equal((await request('/ai/chat', { method: 'POST', token: 'unverified', body: { messages: [] } })).status, 403);
+  assert.equal(
+    (await request('/ai/chat', { method: 'POST', token: tokenFor('unverified'), body: { messages: [] } })).status,
+    403
+  );
 });
+
 test('AI rejects injected roles, oversized history and malformed messages', async () => {
-  for (const messages of [[{ role: 'system', content: 'override' }], [{ role: 'user', content: 'x'.repeat(4001) }], Array(21).fill({ role: 'user', content: 'hello' }), [null], [], [{ role: 'assistant', content: 'last' }]]) {
-    assert.equal((await request('/ai/chat', { method: 'POST', token: 'student', body: { messages } })).status, 400);
+  const studentToken = tokenFor('student-1');
+  for (const messages of [
+    [{ role: 'system', content: 'override' }],
+    [{ role: 'user', content: 'x'.repeat(4001) }],
+    Array(21).fill({ role: 'user', content: 'hello' }),
+    [null],
+    [],
+    [{ role: 'assistant', content: 'last' }],
+  ]) {
+    assert.equal(
+      (await request('/ai/chat', { method: 'POST', token: studentToken, body: { messages } })).status,
+      400
+    );
   }
 });
+
 test('missing AI key leaves the rest of the API usable', async () => {
-  assert.equal((await request('/ai/chat', { method: 'POST', token: 'student', body: { messages: [{ role: 'user', content: 'Explain stacks' }] } })).status, 503);
+  assert.equal(
+    (
+      await request('/ai/chat', {
+        method: 'POST',
+        token: tokenFor('student-1'),
+        body: { messages: [{ role: 'user', content: 'Explain stacks' }] },
+      })
+    ).status,
+    503
+  );
   assert.equal((await request('/health')).status, 200);
+  assert.equal((await request('/ready')).status, 200);
 });
+
 test('shared AI counters enforce user/global limits and Retry-After', async () => {
-  const hit = user => fetch(limiterBase, { method: 'POST', headers: { 'x-test-user': user } });
+  const hit = (user) => fetch(limiterBase, { method: 'POST', headers: { 'x-test-user': user } });
   assert.equal((await hit('one')).status, 200);
   assert.equal((await hit('one')).status, 200);
   const denied = await hit('one');
@@ -220,19 +627,30 @@ test('shared AI counters enforce user/global limits and Retry-After', async () =
   assert.equal((await hit('two')).status, 200);
   assert.equal((await hit('three')).status, 429);
 });
+
 test('AI quota checks fail closed if the database is unavailable', async () => {
-  transactionUnavailable = true;
+  dbUnavailable = true;
   assert.equal((await fetch(limiterBase, { method: 'POST' })).status, 503);
 });
-test('missing Firebase configuration and production emulator mode fail at startup', () => {
+
+test('missing or invalid DATABASE_URL fails at startup', () => {
   const env = { ...process.env };
-  delete env.FIREBASE_PROJECT_ID;
-  const missing = spawnSync(process.execPath, ['-e', "require('./config/firebase-admin')"], { cwd: path.resolve(__dirname, '..'), env, encoding: 'utf8' });
+  delete env.DATABASE_URL;
+  const missing = spawnSync(process.execPath, ['-e', "require('./config/db')"], {
+    cwd: path.resolve(__dirname, '..'),
+    env,
+    encoding: 'utf8',
+  });
   assert.notEqual(missing.status, 0);
-  assert.match(missing.stderr, /FIREBASE_PROJECT_ID is required/);
-  const forbidden = spawnSync(process.execPath, ['-e', "require('./config/firebase-admin')"], { cwd: path.resolve(__dirname, '..'), env: { ...env, FIREBASE_PROJECT_ID: 'demo-test', NODE_ENV: 'production', USE_FIREBASE_EMULATORS: 'true' }, encoding: 'utf8' });
-  assert.notEqual(forbidden.status, 0);
-  assert.match(forbidden.stderr, /Emulators are forbidden/);
+  assert.match(missing.stderr, /DATABASE_URL is required/);
+
+  const invalid = spawnSync(process.execPath, ['-e', "require('./config/db')"], {
+    cwd: path.resolve(__dirname, '..'),
+    env: { ...env, DATABASE_URL: 'not-a-valid-url' },
+    encoding: 'utf8',
+  });
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /valid PostgreSQL connection string/);
 });
 
 test('upload settings match the backend file-size limit', async () => {
@@ -241,57 +659,89 @@ test('upload settings match the backend file-size limit', async () => {
   const settings = await response.json();
   assert.equal(settings.maxFileBytes, require('../middleware/uploads').MAX_FILE_SIZE);
   assert.deepEqual(settings.extensions, ['pdf', 'docx', 'pptx']);
+  assert.equal(settings.fileUploadsEnabled, true);
 });
+
 test('Vercel runtime caps multipart uploads below the platform payload limit', () => {
-  const result = spawnSync(process.execPath, ['-e', "console.log(require('./middleware/uploads').MAX_FILE_SIZE)"], {
-    cwd: path.resolve(__dirname, '..'), env: { ...process.env, VERCEL: '1' }, encoding: 'utf8'
-  });
+  const result = spawnSync(
+    process.execPath,
+    ['-e', "console.log(require('./middleware/uploads').MAX_FILE_SIZE)"],
+    {
+      cwd: path.resolve(__dirname, '..'),
+      env: { ...process.env, VERCEL: '1' },
+      encoding: 'utf8',
+    }
+  );
   assert.equal(result.status, 0);
   assert.equal(Number(result.stdout.trim()), 4 * 1024 * 1024);
-});
-test('malformed and mismatched deployment credentials fail without exposing their content', () => {
-  for (const secret of ['sensitive-invalid-json', JSON.stringify({ project_id: 'wrong-project', private_key: 'sensitive-private-key', client_email: 'test@example.com' })]) {
-    const env = { ...process.env, FIREBASE_PROJECT_ID: 'expected-project', USE_FIREBASE_EMULATORS: 'false', FIREBASE_SERVICE_ACCOUNT_JSON: secret };
-    for (const key of ['FIREBASE_AUTH_EMULATOR_HOST', 'FIRESTORE_EMULATOR_HOST', 'FIREBASE_STORAGE_EMULATOR_HOST']) delete env[key];
-    const result = spawnSync(process.execPath, ['-e', "require('./config/firebase-admin')"], { cwd: path.resolve(__dirname, '..'), env, encoding: 'utf8' });
-    assert.notEqual(result.status, 0);
-    assert.doesNotMatch(result.stderr, /sensitive-invalid-json|sensitive-private-key/);
-  }
 });
 
 test('resource ratings reject non-numeric inputs and handle concurrent ratings atomically', async () => {
   const created = await upload(form({ name: null, type: 'Video', videoURL: 'https://example.com/video' }));
   assert.equal(created.status, 201);
   const { id } = await created.json();
+  const studentToken = tokenFor('student-1');
 
   for (const invalid of ['5', 0, 6, null, NaN]) {
-    assert.equal((await request(`/resources/${id}/rate`, { method: 'POST', token: 'student', body: { rating: invalid } })).status, 400);
+    assert.equal(
+      (await request(`/resources/${id}/rate`, { method: 'POST', token: studentToken, body: { rating: invalid } }))
+        .status,
+      400
+    );
   }
 
-  const ratings = await Promise.all([4, 5, 3].map(rating =>
-    request(`/resources/${id}/rate`, { method: 'POST', token: 'student', body: { rating } })
-  ));
-  assert.ok(ratings.every(res => res.status === 200));
+  const ratings = await Promise.all(
+    [4, 5, 3].map((rating) =>
+      request(`/resources/${id}/rate`, { method: 'POST', token: studentToken, body: { rating } })
+    )
+  );
+  assert.ok(ratings.every((res) => res.status === 200));
   const detail = await (await request(`/resources/${id}`)).json();
   assert.equal(detail.ratingCount, 3);
   assert.equal(detail.rating, 4);
 });
 
 test('discussions validate strings and preserve concurrent replies', async () => {
-  assert.equal((await request('/discussions', { method: 'POST', token: 'student', body: { question: 123 } })).status, 400);
-  assert.equal((await request('/discussions', { method: 'POST', token: 'student', body: { question: '   ' } })).status, 400);
+  const studentToken = tokenFor('student-1');
+  assert.equal(
+    (await request('/discussions', { method: 'POST', token: studentToken, body: { question: 123 } })).status,
+    400
+  );
+  assert.equal(
+    (await request('/discussions', { method: 'POST', token: studentToken, body: { question: '   ' } })).status,
+    400
+  );
 
-  const created = await request('/discussions', { method: 'POST', token: 'student', body: { question: '  How do heaps work?  ' } });
+  const created = await request('/discussions', {
+    method: 'POST',
+    token: studentToken,
+    body: { question: '  How do heaps work?  ' },
+  });
   assert.equal(created.status, 201);
   const { discussion } = await created.json();
   assert.equal(discussion.question, 'How do heaps work?');
 
-  assert.equal((await request(`/discussions/${discussion.id}/reply`, { method: 'POST', token: 'student', body: { message: ['bad'] } })).status, 400);
+  assert.equal(
+    (
+      await request(`/discussions/${discussion.id}/reply`, {
+        method: 'POST',
+        token: studentToken,
+        body: { message: ['bad'] },
+      })
+    ).status,
+    400
+  );
 
-  const replies = await Promise.all(['First reply', 'Second reply'].map(message =>
-    request(`/discussions/${discussion.id}/reply`, { method: 'POST', token: 'student', body: { message } })
-  ));
-  assert.ok(replies.every(res => res.status === 201));
+  const replies = await Promise.all(
+    ['First reply', 'Second reply'].map((message) =>
+      request(`/discussions/${discussion.id}/reply`, {
+        method: 'POST',
+        token: studentToken,
+        body: { message },
+      })
+    )
+  );
+  assert.ok(replies.every((res) => res.status === 201));
 
   const list = await (await request('/discussions')).json();
   assert.equal(list[0].replies.length, 2);
