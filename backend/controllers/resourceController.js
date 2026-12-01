@@ -46,9 +46,13 @@ const getAllResources = async (req, res) => {
     });
 
     resources.sort((a, b) => {
-      const timeA = a.createdAt ? new Date(a.createdAt) : 0;
-      const timeB = b.createdAt ? new Date(b.createdAt) : 0;
-      return timeB - timeA;
+      const toMs = (value) => {
+        if (!value) return 0;
+        if (typeof value.toMillis === 'function') return value.toMillis();
+        const parsed = Date.parse(value);
+        return Number.isNaN(parsed) ? 0 : parsed;
+      };
+      return toMs(b.createdAt) - toMs(a.createdAt);
     });
 
     res.status(200).json(resources);
@@ -106,29 +110,31 @@ const rateResource = async (req, res) => {
   try {
     const { id } = req.params;
     const { rating } = req.body || {};
-    
-    if (!rating || rating < 1 || rating > 5) {
+
+    if (typeof rating !== 'number' || !Number.isFinite(rating) || rating < 1 || rating > 5) {
       return res.status(400).json({ error: 'Invalid rating value' });
     }
 
     const docRef = db.collection('resources').doc(id);
-    const docSnap = await docRef.get();
-    
-    if (!docSnap.exists) {
+    const updated = await db.runTransaction(async (tx) => {
+      const docSnap = await tx.get(docRef);
+      if (!docSnap.exists) return null;
+
+      const data = docSnap.data();
+      const prevCount = Number(data.ratingCount) || 0;
+      const prevRating = Number(data.rating) || 0;
+      const newCount = prevCount + 1;
+      const newAvg = ((prevRating * prevCount) + rating) / newCount;
+
+      tx.set(docRef, { rating: newAvg, ratingCount: newCount }, { merge: true });
+      return { rating: newAvg, count: newCount };
+    });
+
+    if (!updated) {
       return res.status(404).json({ error: 'Resource not found' });
     }
 
-    const data = docSnap.data();
-    const newCount = (data.ratingCount || 0) + 1;
-    const newTotal = ((data.rating || 0) * (data.ratingCount || 0)) + rating;
-    const newAvg = newTotal / newCount;
-
-    await docRef.update({
-      rating: newAvg,
-      ratingCount: newCount
-    });
-
-    res.json({ message: 'Rating updated', rating: newAvg, count: newCount });
+    res.json({ message: 'Rating updated', ...updated });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -153,7 +159,7 @@ const uploadResource = async (req, res) => {
       const { fileTypeFromBuffer } = await import('file-type');
       detected = req.file && await fileTypeFromBuffer(req.file.buffer);
     } catch { detected = null; }
-    const extension = req.file?.originalname.split('.').pop().toLowerCase();
+    const extension = req.file?.originalname?.split('.').pop()?.toLowerCase();
     if (!detected || !['pdf', 'docx', 'pptx'].includes(detected.ext) || detected.ext !== extension) {
       return res.status(400).json({ error: `Upload a valid PDF, DOCX or PPTX file (maximum ${MAX_FILE_MB} MB). File contents must match the extension.` });
     }

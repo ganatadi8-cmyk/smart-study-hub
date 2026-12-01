@@ -15,6 +15,7 @@ const ResourceDetail = () => {
   const [loading, setLoading] = useState(true);
   const [userRating, setUserRating] = useState(0);
   const [authorName, setAuthorName] = useState('Unknown User');
+  const [actionError, setActionError] = useState('');
 
   useEffect(() => {
     const fetchResource = async () => {
@@ -44,10 +45,11 @@ const ResourceDetail = () => {
 
   const handleRate = async (newRating) => {
     if (!currentUser) {
-      alert("Please login to rate resources");
+      setActionError('Please sign in to rate resources.');
       return;
     }
 
+    setActionError('');
     try {
       const token = await currentUser.getIdToken();
       const response = await fetch(apiUrl(`/resources/${id}/rate`), {
@@ -59,9 +61,9 @@ const ResourceDetail = () => {
         body: JSON.stringify({ rating: newRating })
       });
 
-      if (!response.ok) throw new Error('Failed to rate resource');
-      
       const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Failed to rate resource');
+      
       setResource(prev => ({
         ...prev,
         rating: data.rating,
@@ -70,11 +72,13 @@ const ResourceDetail = () => {
       setUserRating(newRating);
     } catch (error) {
       console.error("Error updating rating", error);
+      setActionError(error.message || 'Unable to submit rating.');
     }
   };
 
   const handleDelete = async () => {
     if (window.confirm("Are you sure you want to delete this resource globally?")) {
+      setActionError('');
       try {
         const token = await currentUser.getIdToken();
         const response = await fetch(apiUrl(`/resources/${id}`), {
@@ -84,10 +88,12 @@ const ResourceDetail = () => {
         if (response.ok) {
           navigate(-1);
         } else {
-          alert('Failed to delete resource');
+          const data = await response.json().catch(() => ({}));
+          setActionError(data.error || 'Failed to delete resource.');
         }
       } catch (error) {
         console.error("Error deleting resource:", error);
+        setActionError('Failed to delete resource.');
       }
     }
   };
@@ -160,6 +166,12 @@ const ResourceDetail = () => {
               </p>
             </div>
 
+            {actionError && (
+              <div role="alert" className="bg-red-500/20 text-red-300 p-4 rounded-xl border border-red-500/40 text-sm">
+                {actionError}
+              </div>
+            )}
+
             <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-6 border-t border-white/10">
               <div className="space-y-2 text-center sm:text-left">
                 <p className="text-sm font-medium text-gray-300">Rate this resource:</p>
@@ -176,15 +188,21 @@ const ResourceDetail = () => {
                   </button>
                 )}
                 
-                <a 
-                  href={resource.fileURL || resource.videoURL || "#"} 
-                  target="_blank" 
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-center gap-2 px-8 py-4 bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white rounded-xl font-bold text-lg transition-transform hover:scale-105 shadow-[0_0_20px_rgba(59,130,246,0.5)]"
-                >
-                  <FiDownload />
-                  {resource.type === 'Video' ? 'Watch Video' : 'Download Resource'}
-                </a>
+                {(resource.fileURL || resource.videoURL) ? (
+                  <a 
+                    href={resource.fileURL || resource.videoURL} 
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-center gap-2 px-8 py-4 bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white rounded-xl font-bold text-lg transition-transform hover:scale-105 shadow-[0_0_20px_rgba(59,130,246,0.5)]"
+                  >
+                    <FiDownload />
+                    {resource.type === 'Video' ? 'Watch Video' : 'Download Resource'}
+                  </a>
+                ) : (
+                  <span className="flex items-center justify-center px-6 py-4 bg-white/5 text-gray-400 border border-white/10 rounded-xl text-sm">
+                    Resource file unavailable
+                  </span>
+                )}
               </div>
             </div>
           </div>

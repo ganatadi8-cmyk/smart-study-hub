@@ -10,6 +10,7 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(Boolean(auth));
   const [authError, setAuthError] = useState('');
   const version = useRef(0);
+  const signingUp = useRef(false);
   const synchronize = async user => {
     const request = ++version.current;
     setLoading(true);
@@ -28,7 +29,10 @@ export const AuthProvider = ({ children }) => {
   };
   useEffect(() => {
     if (!auth) return;
-    const unsubscribe = onIdTokenChanged(auth, user => { synchronize(user).catch(() => {}); });
+    const unsubscribe = onIdTokenChanged(auth, user => {
+      if (signingUp.current) return;
+      synchronize(user).catch(() => {});
+    });
     const invalidate = () => { version.current += 1; };
     return () => { invalidate(); unsubscribe(); };
   }, []);
@@ -37,11 +41,18 @@ export const AuthProvider = ({ children }) => {
   };
   const signup = async (email, password, name) => {
     checkConfiguration();
-    const result = await createUserWithEmailAndPassword(auth, email, password);
-    await updateProfile(result.user, { displayName: name.trim() });
-    await result.user.getIdToken(true);
-    await synchronize(result.user);
-    return result;
+    const trimmedName = name.trim();
+    if (!trimmedName) throw new Error('Please enter your full name.');
+    signingUp.current = true;
+    try {
+      const result = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(result.user, { displayName: trimmedName });
+      await result.user.getIdToken(true);
+      await synchronize(result.user);
+      return result;
+    } finally {
+      signingUp.current = false;
+    }
   };
   const login = async (email, password) => {
     checkConfiguration();

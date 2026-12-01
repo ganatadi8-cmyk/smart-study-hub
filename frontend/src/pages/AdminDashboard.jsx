@@ -8,30 +8,37 @@ const AdminDashboard = () => {
   const [users, setUsers] = useState([]);
   const [resources, setResources] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     const fetchData = async () => {
       try {
+        setError('');
         const token = await currentUser.getIdToken();
         const headers = { 'Authorization': `Bearer ${token}` };
 
         const usersRes = await fetch(apiUrl('/users'), { headers });
         const resRes = await fetch(apiUrl('/resources')); // Public read but deleted privately
 
-        if (usersRes.ok) {
-          setUsers(await usersRes.json());
+        if (!usersRes.ok || !resRes.ok) {
+          throw new Error('Failed to load admin data.');
         }
-        if (resRes.ok) {
-          setResources(await resRes.json());
-        }
-      } catch (error) {
-        console.error("Error fetching admin data:", error);
+
+        setUsers(await usersRes.json());
+        setResources(await resRes.json());
+      } catch (err) {
+        console.error("Error fetching admin data:", err);
+        setError(err.message || 'Unable to load admin data.');
       } finally {
         setLoading(false);
       }
     };
 
-    if (currentUser?.role === 'Admin') fetchData();
+    if (currentUser?.role === 'Admin') {
+      fetchData();
+    } else {
+      setLoading(false);
+    }
   }, [currentUser]);
 
   const handleDeleteUser = async (id) => {
@@ -86,6 +93,12 @@ const AdminDashboard = () => {
         <h1 className="text-4xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-red-400 to-pink-600 mb-2">Admin Control Panel</h1>
         <p className="text-gray-400">Total System Overview & Management</p>
       </motion.div>
+
+      {error && (
+        <div role="alert" className="bg-red-500/20 text-red-300 p-4 rounded-xl mb-6 border border-red-500/40 text-sm">
+          {error}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
         

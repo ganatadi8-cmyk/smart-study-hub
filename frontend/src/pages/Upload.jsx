@@ -8,15 +8,20 @@ const Upload = () => {
   const { currentUser } = useAuth();
   const navigate = useNavigate();
   const [uploadConfig, setUploadConfig] = useState(null);
-  useEffect(() => {
+  const [configError, setConfigError] = useState('');
+  const loadUploadConfig = () => {
     let active = true;
+    setConfigError('');
     fetch(apiUrl('/resources/upload-config')).then(async response => {
-      if (!response.ok) throw new Error('Unable to load upload limits. Refresh to retry.');
+      if (!response.ok) throw new Error('Unable to load upload limits. Retry to enable file uploads.');
       const config = await response.json();
       if (active) setUploadConfig(config);
-    }).catch(error => { if (active) setError(error.message); });
+    }).catch(err => {
+      if (active) setConfigError(err.message);
+    });
     return () => { active = false; };
-  }, []);
+  };
+  useEffect(() => loadUploadConfig(), []);
   
   const [formData, setFormData] = useState({
     title: '',
@@ -106,7 +111,14 @@ const Upload = () => {
         <h1 className="text-3xl font-bold text-white mb-2">Upload Resource</h1>
         <p className="text-gray-400 mb-8">Share your study materials with the community.</p>
 
-        {error && <div className="bg-red-500/20 text-red-300 p-4 rounded-xl mb-6 border border-red-500/50">{error}</div>}
+        {(error || configError) && (
+          <div className="bg-red-500/20 text-red-300 p-4 rounded-xl mb-6 border border-red-500/50 flex items-center justify-between gap-4">
+            <span>{error || configError}</span>
+            {configError && !uploadConfig && (
+              <button type="button" onClick={loadUploadConfig} className="underline text-sm shrink-0">Retry</button>
+            )}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -224,10 +236,10 @@ const Upload = () => {
 
           <button 
             type="submit" 
-            disabled={loading || !uploadConfig || (formData.type !== 'Video' && !uploadConfig.fileUploadsEnabled)}
+            disabled={loading || (formData.type !== 'Video' && (!uploadConfig || !uploadConfig.fileUploadsEnabled))}
             className="w-full bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-bold py-4 px-4 rounded-xl transition-all shadow-[0_0_15px_rgba(59,130,246,0.3)] disabled:opacity-50"
           >
-            {loading ? 'Uploading…' : !uploadConfig ? 'Loading upload settings…' : 'Submit Resource'}
+            {loading ? 'Uploading…' : (formData.type !== 'Video' && !uploadConfig && !configError) ? 'Loading upload settings…' : 'Submit Resource'}
           </button>
         </form>
       </motion.div>

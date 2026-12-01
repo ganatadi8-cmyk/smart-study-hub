@@ -258,3 +258,41 @@ test('malformed and mismatched deployment credentials fail without exposing thei
     assert.doesNotMatch(result.stderr, /sensitive-invalid-json|sensitive-private-key/);
   }
 });
+
+test('resource ratings reject non-numeric inputs and handle concurrent ratings atomically', async () => {
+  const created = await upload(form({ name: null, type: 'Video', videoURL: 'https://example.com/video' }));
+  assert.equal(created.status, 201);
+  const { id } = await created.json();
+
+  for (const invalid of ['5', 0, 6, null, NaN]) {
+    assert.equal((await request(`/resources/${id}/rate`, { method: 'POST', token: 'student', body: { rating: invalid } })).status, 400);
+  }
+
+  const ratings = await Promise.all([4, 5, 3].map(rating =>
+    request(`/resources/${id}/rate`, { method: 'POST', token: 'student', body: { rating } })
+  ));
+  assert.ok(ratings.every(res => res.status === 200));
+  const detail = await (await request(`/resources/${id}`)).json();
+  assert.equal(detail.ratingCount, 3);
+  assert.equal(detail.rating, 4);
+});
+
+test('discussions validate strings and preserve concurrent replies', async () => {
+  assert.equal((await request('/discussions', { method: 'POST', token: 'student', body: { question: 123 } })).status, 400);
+  assert.equal((await request('/discussions', { method: 'POST', token: 'student', body: { question: '   ' } })).status, 400);
+
+  const created = await request('/discussions', { method: 'POST', token: 'student', body: { question: '  How do heaps work?  ' } });
+  assert.equal(created.status, 201);
+  const { discussion } = await created.json();
+  assert.equal(discussion.question, 'How do heaps work?');
+
+  assert.equal((await request(`/discussions/${discussion.id}/reply`, { method: 'POST', token: 'student', body: { message: ['bad'] } })).status, 400);
+
+  const replies = await Promise.all(['First reply', 'Second reply'].map(message =>
+    request(`/discussions/${discussion.id}/reply`, { method: 'POST', token: 'student', body: { message } })
+  ));
+  assert.ok(replies.every(res => res.status === 201));
+
+  const list = await (await request('/discussions')).json();
+  assert.equal(list[0].replies.length, 2);
+});

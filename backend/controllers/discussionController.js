@@ -26,10 +26,10 @@ const getDiscussions = async (req, res) => {
 // Post a new question thread
 const postDiscussion = async (req, res) => {
   try {
-    const { question } = req.body;
+    const { question } = req.body || {};
     
-    if (!question || question.trim() === '') {
-      return res.status(400).json({ error: "Question cannot be empty" });
+    if (typeof question !== 'string' || !question.trim() || question.trim().length > 4000) {
+      return res.status(400).json({ error: "Question must be a non-empty string up to 4,000 characters." });
     }
 
     // Require authentication
@@ -38,17 +38,18 @@ const postDiscussion = async (req, res) => {
     }
 
     const userSnap = await db.collection('users').doc(req.user.uid).get();
-    const userData = userSnap.exists ? userSnap.data() : { name: "Anonymous", role: "Student" };
+    const userData = userSnap.exists ? userSnap.data() : { name: req.user.name || "Anonymous", role: req.user.role || "Student" };
 
     const newDiscussion = {
-      user: userData.name,
-      role: userData.role,
-      question,
+      user: userData.name || "Anonymous",
+      role: userData.role || "Student",
+      question: question.trim(),
       timestamp: new Date().toISOString(),
       replies: []
     };
 
-    const docRef = await db.collection('discussions').add(newDiscussion);
+    const docRef = db.collection('discussions').doc();
+    await docRef.set(newDiscussion);
     
     res.status(201).json({ 
       message: 'Discussion posted', 
@@ -64,10 +65,10 @@ const postDiscussion = async (req, res) => {
 const replyToDiscussion = async (req, res) => {
   try {
     const { id } = req.params;
-    const { message } = req.body;
+    const { message } = req.body || {};
 
-    if (!message || message.trim() === '') {
-      return res.status(400).json({ error: "Reply message cannot be empty" });
+    if (typeof message !== 'string' || !message.trim() || message.trim().length > 4000) {
+      return res.status(400).json({ error: "Reply message must be a non-empty string up to 4,000 characters." });
     }
 
     if (!req.user || !req.user.uid) {
@@ -75,28 +76,29 @@ const replyToDiscussion = async (req, res) => {
     }
 
     const docRef = db.collection('discussions').doc(id);
-    const docSnap = await docRef.get();
-
-    if (!docSnap.exists) {
-      return res.status(404).json({ error: "Discussion thread not found" });
-    }
-
     const userSnap = await db.collection('users').doc(req.user.uid).get();
-    const userData = userSnap.exists ? userSnap.data() : { name: "Anonymous", role: "Student" };
+    const userData = userSnap.exists ? userSnap.data() : { name: req.user.name || "Anonymous", role: req.user.role || "Student" };
 
     const newReply = {
-      id: "reply_" + Date.now(),
-      user: userData.name,
-      role: userData.role,
-      message,
+      id: `reply_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      user: userData.name || "Anonymous",
+      role: userData.role || "Student",
+      message: message.trim(),
       timestamp: new Date().toISOString()
     };
 
-    const discussionData = docSnap.data();
-    const replies = discussionData.replies || [];
-    replies.push(newReply);
+    const saved = await db.runTransaction(async (tx) => {
+      const docSnap = await tx.get(docRef);
+      if (!docSnap.exists) return false;
+      const discussionData = docSnap.data();
+      const replies = Array.isArray(discussionData.replies) ? [...discussionData.replies, newReply] : [newReply];
+      tx.set(docRef, { replies }, { merge: true });
+      return true;
+    });
 
-    await docRef.update({ replies });
+    if (!saved) {
+      return res.status(404).json({ error: "Discussion thread not found" });
+    }
 
     res.status(201).json({ message: "Reply posted successfully", reply: newReply });
   } catch (error) {

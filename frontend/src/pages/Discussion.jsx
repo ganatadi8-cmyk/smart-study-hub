@@ -9,16 +9,18 @@ const Discussion = () => {
   const [newQuestion, setNewQuestion] = useState('');
   const [replyText, setReplyText] = useState({});
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const fetchDiscussions = async () => {
     try {
+      setError('');
       const response = await fetch(apiUrl('/discussions'));
-      if (response.ok) {
-        const data = await response.json();
-        setDiscussions(data);
-      }
-    } catch (error) {
-      console.error("Error fetching discussions", error);
+      if (!response.ok) throw new Error('Failed to load discussions.');
+      const data = await response.json();
+      setDiscussions(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error("Error fetching discussions", err);
+      setError(err.message || 'Unable to load discussions.');
     } finally {
       setLoading(false);
     }
@@ -31,11 +33,12 @@ const Discussion = () => {
   const handlePostQuestion = async (e) => {
     e.preventDefault();
     if (!currentUser) {
-      alert("Please login to post questions.");
+      setError("Please sign in to post questions.");
       return;
     }
     if (!newQuestion.trim()) return;
 
+    setError('');
     try {
       const token = await currentUser.getIdToken();
       const response = await fetch(apiUrl('/discussions'), {
@@ -47,23 +50,25 @@ const Discussion = () => {
         body: JSON.stringify({ question: newQuestion })
       });
 
-      if (response.ok) {
-        setNewQuestion('');
-        fetchDiscussions(); // Refresh threads
-      }
-    } catch (error) {
-      console.error("Error posting question:", error);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Failed to post question.');
+      setNewQuestion('');
+      fetchDiscussions();
+    } catch (err) {
+      console.error("Error posting question:", err);
+      setError(err.message || 'Failed to post question.');
     }
   };
 
   const handlePostReply = async (discussionId) => {
     if (!currentUser) {
-      alert("Please login to reply.");
+      setError("Please sign in to reply.");
       return;
     }
     const message = replyText[discussionId];
     if (!message?.trim()) return;
 
+    setError('');
     try {
       const token = await currentUser.getIdToken();
       const response = await fetch(apiUrl(`/discussions/${discussionId}/reply`), {
@@ -75,12 +80,13 @@ const Discussion = () => {
         body: JSON.stringify({ message })
       });
 
-      if (response.ok) {
-        setReplyText(prev => ({ ...prev, [discussionId]: '' }));
-        fetchDiscussions(); // Refresh nested replies
-      }
-    } catch (error) {
-      console.error("Error posting reply:", error);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Failed to post reply.');
+      setReplyText(prev => ({ ...prev, [discussionId]: '' }));
+      fetchDiscussions();
+    } catch (err) {
+      console.error("Error posting reply:", err);
+      setError(err.message || 'Failed to post reply.');
     }
   };
 
@@ -100,6 +106,12 @@ const Discussion = () => {
         </h1>
         <p className="text-gray-400">Ask questions, share knowledge, and discuss topics with peers and faculty.</p>
       </motion.div>
+
+      {error && (
+        <div role="alert" className="bg-red-500/20 text-red-300 p-4 rounded-xl mb-6 border border-red-500/40 text-sm">
+          {error}
+        </div>
+      )}
 
       {/* Post new question */}
       <div className="glass p-6 rounded-2xl mb-10 border border-white/10 relative overflow-hidden">
@@ -138,10 +150,10 @@ const Discussion = () => {
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center text-white font-bold text-lg shadow-lg">
-                    {discussion.user.charAt(0).toUpperCase()}
+                    {(discussion.user || 'A').charAt(0).toUpperCase()}
                   </div>
                   <div>
-                    <h3 className="text-white font-semibold">{discussion.user}</h3>
+                    <h3 className="text-white font-semibold">{discussion.user || 'Anonymous'}</h3>
                     <div className="flex items-center gap-2 text-xs">
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                         discussion.role === 'Admin' ? 'bg-red-500/20 text-red-400' :

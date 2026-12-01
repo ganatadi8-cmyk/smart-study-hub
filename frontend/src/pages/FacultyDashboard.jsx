@@ -1,5 +1,6 @@
 import { apiUrl } from '../services/api';
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import ResourceCard from '../components/ResourceCard';
 import { motion } from 'framer-motion';
@@ -8,20 +9,26 @@ const FacultyDashboard = () => {
   const { currentUser } = useAuth();
   const [resources, setResources] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     const fetchMyResources = async () => {
-      if (!currentUser) return;
+      if (!currentUser) {
+        setLoading(false);
+        return;
+      }
       
       try {
+        setError('');
         const response = await fetch(apiUrl('/resources'));
         if (!response.ok) throw new Error('Failed to fetch resources');
         const allData = await response.json();
         const data = allData.filter(res => res.uploadedBy === currentUser.uid);
         
         setResources(data);
-      } catch (error) {
-        console.error("Error fetching resources:", error);
+      } catch (err) {
+        console.error("Error fetching resources:", err);
+        setError(err.message || 'Failed to load your uploaded resources.');
       } finally {
         setLoading(false);
       }
@@ -33,6 +40,7 @@ const FacultyDashboard = () => {
   const handleDelete = async (id) => {
     if (window.confirm("Are you sure you want to delete this resource?")) {
       try {
+        setError('');
         const token = await currentUser.getIdToken();
         const response = await fetch(apiUrl(`/resources/${id}`), {
           method: 'DELETE',
@@ -43,8 +51,9 @@ const FacultyDashboard = () => {
         if (!response.ok) throw new Error('Failed to delete resource');
         
         setResources(resources.filter(res => res.id !== id));
-      } catch (error) {
-        console.error("Error deleting document:", error);
+      } catch (err) {
+        console.error("Error deleting document:", err);
+        setError(err.message || 'Failed to delete resource.');
       }
     }
   };
@@ -70,6 +79,12 @@ const FacultyDashboard = () => {
           </span>
         </div>
 
+        {error && (
+          <div role="alert" className="bg-red-500/20 text-red-300 p-4 rounded-xl mb-6 border border-red-500/40 text-sm">
+            {error}
+          </div>
+        )}
+
         {loading ? (
           <div className="flex justify-center py-20">
             <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
@@ -94,9 +109,9 @@ const FacultyDashboard = () => {
         ) : (
           <div className="text-center py-16 bg-white/5 rounded-xl border border-white/10">
             <p className="text-xl text-gray-400 mb-4">You haven't uploaded any study materials yet.</p>
-            <a href="/upload" className="inline-block bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-6 rounded-xl transition-colors shadow-[0_0_15px_rgba(37,99,235,0.4)]">
+            <Link to="/upload" className="inline-block bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-6 rounded-xl transition-colors shadow-[0_0_15px_rgba(37,99,235,0.4)]">
               Upload Your First Document
-            </a>
+            </Link>
           </div>
         )}
       </div>

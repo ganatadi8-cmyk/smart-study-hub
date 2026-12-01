@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 
 import Navbar from './components/Navbar';
@@ -26,7 +26,7 @@ import EmailVerification from './pages/EmailVerification';
 function AccountNotice() {
   const { currentUser, authError } = useAuth();
   if (authError) return <p role="alert" className="p-4 text-center text-red-300">{authError} <button className="underline" onClick={() => window.location.reload()}>Retry</button></p>;
-  if (currentUser && !currentUser.emailVerified) return <p className="p-4 text-center bg-blue-950">Verify your email to upload, rate materials and use AI. <a href="/verify-email" className="underline">Verify email</a></p>;
+  if (currentUser && !currentUser.emailVerified) return <p className="p-4 text-center bg-blue-950">Verify your email to upload, rate materials and use AI. <Link to="/verify-email" className="underline">Verify email</Link></p>;
   return null;
 }
 function App() {
