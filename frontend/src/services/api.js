@@ -29,6 +29,11 @@ export async function fetchBranches() {
   return response.json();
 }
 
+function formatApiError(data, fallback) {
+  if (data?.error && data?.details) return `${data.error} ${data.details}`;
+  return data?.error || fallback;
+}
+
 export async function apiSignup({ name, email, password }) {
   const response = await fetch(apiUrl('/auth/signup'), {
     method: 'POST',
@@ -36,7 +41,7 @@ export async function apiSignup({ name, email, password }) {
     body: JSON.stringify({ name, email, password }),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'Failed to create account.');
+  if (!response.ok) throw new Error(formatApiError(data, 'Failed to create account.'));
   return data;
 }
 
@@ -47,7 +52,7 @@ export async function apiLogin({ email, password }) {
     body: JSON.stringify({ email, password }),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'Failed to sign in.');
+  if (!response.ok) throw new Error(formatApiError(data, 'Failed to sign in.'));
   return data;
 }
 
