@@ -52,10 +52,24 @@ async function ensureSchema() {
           file_name TEXT,
           mime_type TEXT,
           file_data BYTEA,
+          file_size BIGINT NOT NULL DEFAULT 0,
+          chunk_count INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'ready',
           uploaded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
           rating DOUBLE PRECISION NOT NULL DEFAULT 0,
           rating_count INTEGER NOT NULL DEFAULT 0,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        ALTER TABLE resources ADD COLUMN IF NOT EXISTS file_size BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE resources ADD COLUMN IF NOT EXISTS chunk_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE resources ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ready';
+
+        CREATE TABLE IF NOT EXISTS resource_chunks (
+          resource_id TEXT NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+          chunk_index INTEGER NOT NULL,
+          data BYTEA NOT NULL,
+          PRIMARY KEY (resource_id, chunk_index)
         );
 
         CREATE TABLE IF NOT EXISTS tests (

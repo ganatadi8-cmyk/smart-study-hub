@@ -6,6 +6,7 @@ const path = require('node:path');
 const state = {
   users: new Map(),
   resources: new Map(),
+  resourceChunks: new Map(),
   tests: new Map(),
   testAttempts: new Map(),
   discussions: new Map(),
@@ -102,6 +103,30 @@ async function runSql(sql, params = []) {
 
   // RESOURCES
   if (q.startsWith('INSERT INTO resources')) {
+    if (q.includes("'uploading'")) {
+      const [id, title, branch, subject, type, description, file_name, mime_type, file_size, chunk_count, uploaded_by, created_at] = params;
+      const row = {
+        id,
+        title,
+        branch,
+        subject,
+        type,
+        description,
+        video_url: null,
+        file_name,
+        mime_type,
+        file_data: null,
+        file_size,
+        chunk_count,
+        status: 'uploading',
+        uploaded_by,
+        rating: 0,
+        rating_count: 0,
+        created_at,
+      };
+      state.resources.set(id, row);
+      return { rows: [{ ...row }] };
+    }
     const [
       id,
       title,
@@ -113,6 +138,7 @@ async function runSql(sql, params = []) {
       file_name,
       mime_type,
       file_data,
+      file_size,
       uploaded_by,
       created_at,
     ] = params;
@@ -127,6 +153,9 @@ async function runSql(sql, params = []) {
       file_name,
       mime_type,
       file_data: file_data ? Buffer.from(file_data) : null,
+      file_size,
+      chunk_count: 0,
+      status: 'ready',
       uploaded_by,
       rating: 0,
       rating_count: 0,
@@ -135,17 +164,63 @@ async function runSql(sql, params = []) {
     state.resources.set(id, row);
     return { rows: [{ ...row }] };
   }
-  if (q.startsWith('SELECT id, uploaded_by FROM resources WHERE id = $1')) {
+  if (q.startsWith('SELECT id, file_name, chunk_count, uploaded_by, status FROM resources WHERE id = $1')) {
     const r = state.resources.get(params[0]);
-    return { rows: r ? [{ id: r.id, uploaded_by: r.uploaded_by }] : [] };
+    return { rows: r ? [{ id: r.id, file_name: r.file_name, chunk_count: r.chunk_count, uploaded_by: r.uploaded_by, status: r.status }] : [] };
+  }
+  if (q.startsWith('UPDATE resources SET mime_type = $1 WHERE id = $2')) {
+    const r = state.resources.get(params[1]);
+    if (r) r.mime_type = params[0];
+    return { rows: [] };
+  }
+  if (q.startsWith('INSERT INTO resource_chunks')) {
+    const [resource_id, chunk_index, data] = params;
+    state.resourceChunks.set(`${resource_id}:${chunk_index}`, { resource_id, chunk_index, data: Buffer.from(data) });
+    return { rows: [] };
+  }
+  if (q.startsWith('SELECT id, chunk_count, uploaded_by, status FROM resources WHERE id = $1')) {
+    const r = state.resources.get(params[0]);
+    return { rows: r ? [{ id: r.id, chunk_count: r.chunk_count, uploaded_by: r.uploaded_by, status: r.status }] : [] };
+  }
+  if (q.includes('FROM resource_chunks WHERE resource_id = $1 ORDER BY chunk_index ASC')) {
+    const rows = [...state.resourceChunks.values()]
+      .filter((c) => c.resource_id === params[0])
+      .sort((a, b) => a.chunk_index - b.chunk_index)
+      .map((c) => ({ data: Buffer.from(c.data) }));
+    return { rows };
+  }
+  if (q.includes('FROM resource_chunks WHERE resource_id = $1')) {
+    const chunks = [...state.resourceChunks.values()].filter((c) => c.resource_id === params[0]);
+    const total_bytes = chunks.reduce((sum, c) => sum + c.data.length, 0);
+    return { rows: [{ cnt: chunks.length, total_bytes }] };
+  }
+  if (q.startsWith("UPDATE resources SET status = 'ready', file_size = $1 WHERE id = $2")) {
+    const r = state.resources.get(params[1]);
+    if (r) {
+      r.status = 'ready';
+      r.file_size = params[0];
+    }
+    return { rows: r ? [{ ...r }] : [] };
+  }
+  if (q.includes('FROM resource_chunks c JOIN resources r')) {
+    const r = state.resources.get(params[0]);
+    const c = state.resourceChunks.get(`${params[0]}:${params[1]}`);
+    return { rows: r && r.status === 'ready' && c ? [{ data: Buffer.from(c.data) }] : [] };
+  }
+  if (q.startsWith('SELECT id, uploaded_by, status FROM resources WHERE id = $1')) {
+    const r = state.resources.get(params[0]);
+    return { rows: r ? [{ id: r.id, uploaded_by: r.uploaded_by, status: r.status }] : [] };
   }
   if (q.startsWith('DELETE FROM resources WHERE id = $1')) {
     state.resources.delete(params[0]);
+    for (const key of [...state.resourceChunks.keys()]) {
+      if (key.startsWith(`${params[0]}:`)) state.resourceChunks.delete(key);
+    }
     return { rows: [] };
   }
   if (q.startsWith('SELECT rating, rating_count FROM resources WHERE id = $1')) {
     const r = state.resources.get(params[0]);
-    return { rows: r ? [{ rating: r.rating, rating_count: r.rating_count }] : [] };
+    return { rows: r && r.status === 'ready' ? [{ rating: r.rating, rating_count: r.rating_count }] : [] };
   }
   if (q.startsWith('UPDATE resources SET rating = $1, rating_count = $2 WHERE id = $3')) {
     const r = state.resources.get(params[2]);
@@ -155,18 +230,20 @@ async function runSql(sql, params = []) {
     }
     return { rows: [] };
   }
-  if (q.startsWith('SELECT file_name, mime_type, file_data FROM resources WHERE id = $1')) {
+  if (q.startsWith("SELECT file_name, mime_type, file_data, file_size, chunk_count FROM resources WHERE id = $1")) {
     const r = state.resources.get(params[0]);
     return {
-      rows: r ? [{ file_name: r.file_name, mime_type: r.mime_type, file_data: r.file_data }] : [],
+      rows: r && r.status === 'ready'
+        ? [{ file_name: r.file_name, mime_type: r.mime_type, file_data: r.file_data, file_size: r.file_size, chunk_count: r.chunk_count }]
+        : [],
     };
   }
-  if (q.includes('FROM resources WHERE id = $1')) {
+  if (q.includes("FROM resources WHERE id = $1 AND status = 'ready'")) {
     const r = state.resources.get(params[0]);
-    return { rows: r ? [{ ...r }] : [] };
+    return { rows: r && r.status === 'ready' ? [{ ...r }] : [] };
   }
   if (q.includes('FROM resources')) {
-    let rows = [...state.resources.values()];
+    let rows = [...state.resources.values()].filter((r) => r.status === 'ready');
     if (q.includes('branch = $1') && q.includes('type = $2')) {
       rows = rows.filter((r) => r.branch === params[0] && r.type === params[1]);
     } else if (q.includes('branch = $1')) {
@@ -305,6 +382,7 @@ after(async () => {
 beforeEach(() => {
   state.users.clear();
   state.resources.clear();
+  state.resourceChunks.clear();
   state.tests.clear();
   state.testAttempts.clear();
   state.discussions.clear();
@@ -657,9 +735,81 @@ test('upload settings match the backend file-size limit', async () => {
   const response = await request('/resources/upload-config');
   assert.equal(response.status, 200);
   const settings = await response.json();
-  assert.equal(settings.maxFileBytes, require('../middleware/uploads').MAX_FILE_SIZE);
+  assert.equal(settings.maxFileBytes, require('../middleware/uploads').MAX_TOTAL_FILE_SIZE);
+  assert.equal(settings.maxFileMB, 100);
+  assert.equal(settings.maxSingleRequestBytes, require('../middleware/uploads').MAX_FILE_SIZE);
   assert.deepEqual(settings.extensions, ['pdf', 'docx', 'pptx']);
   assert.equal(settings.fileUploadsEnabled, true);
+});
+
+test('chunked upload supports large files up to 100 MB with content verification and chunk downloads', async () => {
+  const { CHUNK_SIZE_BYTES, MAX_TOTAL_FILE_SIZE } = require('../middleware/uploads');
+  const facultyToken = tokenFor('faculty-1');
+
+  const overLimit = await request('/resources/upload-init', {
+    method: 'POST',
+    token: facultyToken,
+    body: {
+      title: 'Too Big',
+      branch: 'CSE',
+      subject: 'OS',
+      type: 'Notes',
+      fileName: 'huge.pdf',
+      fileSize: MAX_TOTAL_FILE_SIZE + 1,
+      chunkCount: Math.ceil((MAX_TOTAL_FILE_SIZE + 1) / CHUNK_SIZE_BYTES),
+    },
+  });
+  assert.equal(overLimit.status, 413);
+
+  const chunk0 = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(CHUNK_SIZE_BYTES - 9, 0x20)]);
+  const chunk1 = Buffer.from('\n%%EOF');
+  const totalSize = chunk0.length + chunk1.length;
+
+  const initRes = await request('/resources/upload-init', {
+    method: 'POST',
+    token: facultyToken,
+    body: {
+      title: 'Large Textbook',
+      branch: 'IT',
+      subject: 'DBMS',
+      type: 'Notes',
+      description: 'Chunked PDF',
+      fileName: 'dbms-book.pdf',
+      fileSize: totalSize,
+      chunkCount: 2,
+    },
+  });
+  assert.equal(initRes.status, 201);
+  const { id } = await initRes.json();
+
+  // Not listed while still uploading
+  assert.equal((await (await request('/resources')).json()).length, 0);
+
+  for (const [idx, buf] of [[0, chunk0], [1, chunk1]]) {
+    const up = await fetch(`${base}/resources/${id}/chunk/${idx}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        Authorization: `Bearer ${facultyToken}`,
+      },
+      body: buf,
+    });
+    assert.equal(up.status, 200);
+  }
+
+  const done = await request(`/resources/${id}/complete`, { method: 'POST', token: facultyToken });
+  assert.equal(done.status, 201);
+  const completed = await done.json();
+  assert.equal(completed.resource.chunkCount, 2);
+  assert.equal(completed.resource.fileSize, totalSize);
+
+  const dl0 = await request(`/resources/${id}/chunk/0`);
+  assert.equal(dl0.status, 200);
+  assert.equal((await dl0.arrayBuffer()).byteLength, chunk0.length);
+
+  const dl1 = await request(`/resources/${id}/chunk/1`);
+  assert.equal(dl1.status, 200);
+  assert.equal((await dl1.text()), '\n%%EOF');
 });
 
 test('Vercel runtime caps multipart uploads below the platform payload limit', () => {

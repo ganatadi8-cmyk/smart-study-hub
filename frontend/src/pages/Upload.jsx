@@ -4,6 +4,15 @@ import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { ErrorBanner } from '../components/StatusViews';
 
+const DEFAULT_CHUNK_BYTES = Math.floor(2.5 * 1024 * 1024);
+
+function formatFileSize(bytes) {
+  if (!bytes) return '';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
 const Upload = () => {
   const { currentUser } = useAuth();
   const navigate = useNavigate();
@@ -39,6 +48,7 @@ const Upload = () => {
   });
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState('');
 
   const handleChange = (e) => {
@@ -69,6 +79,93 @@ const Upload = () => {
     setFile(selected);
   };
 
+  const uploadSingleRequest = async (token) => {
+    const formDataToSend = new FormData();
+    formDataToSend.append('title', formData.title.trim());
+    formDataToSend.append('branch', formData.branch);
+    formDataToSend.append('subject', formData.subject.trim());
+    formDataToSend.append('type', formData.type);
+    formDataToSend.append('description', formData.description.trim());
+
+    if (formData.type === 'Video') {
+      formDataToSend.append('videoURL', formData.videoURL.trim());
+    } else if (file) {
+      formDataToSend.append('file', file);
+    }
+
+    const response = await fetch(apiUrl('/resources/upload-resource'), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: formDataToSend,
+    });
+
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData.error || 'Network error occurred during upload.');
+    }
+  };
+
+  const uploadInChunks = async (token) => {
+    const chunkSize = uploadConfig.chunkSizeBytes || DEFAULT_CHUNK_BYTES;
+    const chunkCount = Math.ceil(file.size / chunkSize);
+
+    const initRes = await fetch(apiUrl('/resources/upload-init'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        title: formData.title.trim(),
+        branch: formData.branch,
+        subject: formData.subject.trim(),
+        type: formData.type,
+        description: formData.description.trim(),
+        fileName: file.name,
+        fileSize: file.size,
+        chunkCount,
+      }),
+    });
+
+    const initData = await initRes.json().catch(() => ({}));
+    if (!initRes.ok) {
+      throw new Error(initData.error || 'Unable to start file upload.');
+    }
+
+    const resourceId = initData.id;
+    for (let index = 0; index < chunkCount; index += 1) {
+      const start = index * chunkSize;
+      const end = Math.min(file.size, start + chunkSize);
+      const chunkBuffer = await file.slice(start, end).arrayBuffer();
+
+      const chunkRes = await fetch(apiUrl(`/resources/${resourceId}/chunk/${index}`), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          Authorization: `Bearer ${token}`,
+        },
+        body: chunkBuffer,
+      });
+
+      if (!chunkRes.ok) {
+        const chunkErr = await chunkRes.json().catch(() => ({}));
+        throw new Error(chunkErr.error || `Failed while uploading part ${index + 1} of ${chunkCount}.`);
+      }
+
+      setUploadProgress(Math.round(((index + 1) / chunkCount) * 95));
+    }
+
+    const completeRes = await fetch(apiUrl(`/resources/${resourceId}/complete`), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const completeData = await completeRes.json().catch(() => ({}));
+    if (!completeRes.ok) {
+      throw new Error(completeData.error || 'Unable to finalize uploaded file.');
+    }
+    setUploadProgress(100);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!currentUser?.emailVerified) {
@@ -96,32 +193,16 @@ const Upload = () => {
     }
 
     setLoading(true);
+    setUploadProgress(0);
     setError('');
 
     try {
       const token = await currentUser.getIdToken();
-      const formDataToSend = new FormData();
-      formDataToSend.append('title', formData.title.trim());
-      formDataToSend.append('branch', formData.branch);
-      formDataToSend.append('subject', formData.subject.trim());
-      formDataToSend.append('type', formData.type);
-      formDataToSend.append('description', formData.description.trim());
-
-      if (formData.type === 'Video') {
-        formDataToSend.append('videoURL', formData.videoURL.trim());
-      } else if (file) {
-        formDataToSend.append('file', file);
-      }
-
-      const response = await fetch(apiUrl('/resources/upload-resource'), {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: formDataToSend,
-      });
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.error || 'Network error occurred during upload.');
+      const singleLimit = uploadConfig?.maxSingleRequestBytes || 4 * 1024 * 1024;
+      if (formData.type !== 'Video' && file && file.size > singleLimit) {
+        await uploadInChunks(token);
+      } else {
+        await uploadSingleRequest(token);
       }
 
       navigate(`/resources/${formData.branch.toLowerCase()}/${formData.type}`);
@@ -269,15 +350,32 @@ const Upload = () => {
                   onChange={handleFileChange}
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                   accept=".pdf,.docx,.pptx"
-                  disabled={!uploadConfig?.fileUploadsEnabled}
+                  disabled={!uploadConfig?.fileUploadsEnabled || loading}
                 />
                 <div className="text-slate-300 text-sm sm:text-base">
                   {file ? (
-                    <span className="text-blue-400 font-semibold break-all">{file.name}</span>
+                    <span className="text-blue-400 font-semibold break-all">
+                      {file.name} ({formatFileSize(file.size)})
+                    </span>
                   ) : (
                     <span>Drag and drop your file here or tap to browse</span>
                   )}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {loading && uploadProgress > 0 && (
+            <div className="space-y-1.5" aria-live="polite">
+              <div className="flex justify-between text-xs text-slate-300">
+                <span>Uploading chunks…</span>
+                <span>{uploadProgress}%</span>
+              </div>
+              <div className="w-full h-2.5 bg-white/10 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-blue-500 to-purple-500 transition-all duration-200"
+                  style={{ width: `${uploadProgress}%` }}
+                />
               </div>
             </div>
           )}
@@ -288,7 +386,9 @@ const Upload = () => {
             className="w-full min-h-[48px] bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-bold py-3.5 px-4 rounded-xl transition-all shadow-[0_0_15px_rgba(59,130,246,0.3)] disabled:opacity-50"
           >
             {loading
-              ? 'Uploading…'
+              ? uploadProgress > 0
+                ? `Uploading… ${uploadProgress}%`
+                : 'Uploading…'
               : formData.type !== 'Video' && !uploadConfig && !configError
                 ? 'Loading upload settings…'
                 : 'Submit Resource'}

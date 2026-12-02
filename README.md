@@ -51,7 +51,7 @@ Role changes increment `token_version`, revoking existing sessions so the user m
 - Passwords are hashed with Node `crypto.scrypt` and random 16-byte salts; verified with `crypto.timingSafeEqual`.
 - Tokens are HS256 JWTs verified against `users.token_version` on every protected request.
 - Resources are public to browse/download. Only verified Faculty/Admin accounts can upload. Deletion requires Faculty/Admin plus ownership (or Admin).
-- Documents: PDF, DOCX, PPTX, maximum **10 MiB locally / 4 MiB on Vercel**. Stored in PostgreSQL (`BYTEA`) and served as attachments with `nosniff`. Videos use HTTPS links.
+- Documents: PDF, DOCX, PPTX, up to **100 MB** total (files over 4 MB on Vercel / 10 MB locally are automatically uploaded and downloaded in 2.5 MB chunks stored in PostgreSQL `resource_chunks`). Videos use HTTPS links.
 - Test listings omit answers. A PostgreSQL transaction saves the first completed attempt and awards points once.
 - AI requires `OPENAI_API_KEY` and enforces per-user and global hourly limits stored in `ai_rate_limits`.
 
