@@ -19,6 +19,9 @@ const Footer = () => (
         <Link to="/library" className="py-2 min-h-[44px] inline-flex items-center hover:text-blue-400 transition-colors">
           Library
         </Link>
+        <Link to="/planner" className="py-2 min-h-[44px] inline-flex items-center hover:text-blue-400 transition-colors">
+          Planner
+        </Link>
         <Link to="/discussion" className="py-2 min-h-[44px] inline-flex items-center hover:text-blue-400 transition-colors">
           Forum
         </Link>

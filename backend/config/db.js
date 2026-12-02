@@ -76,7 +76,30 @@ async function ensureSchema() {
           id TEXT PRIMARY KEY,
           subject TEXT NOT NULL,
           branch TEXT NOT NULL,
+          duration_minutes INTEGER NOT NULL DEFAULT 10,
+          created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
           questions JSONB NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        ALTER TABLE tests ADD COLUMN IF NOT EXISTS duration_minutes INTEGER NOT NULL DEFAULT 10;
+        ALTER TABLE tests ADD COLUMN IF NOT EXISTS created_by TEXT REFERENCES users(id) ON DELETE SET NULL;
+
+        CREATE TABLE IF NOT EXISTS bookmarks (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          resource_id TEXT NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (user_id, resource_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS study_tasks (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          subject TEXT NOT NULL DEFAULT '',
+          kind TEXT NOT NULL DEFAULT 'task',
+          due_date TEXT,
+          completed BOOLEAN NOT NULL DEFAULT FALSE,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
 

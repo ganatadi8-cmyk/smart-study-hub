@@ -150,13 +150,12 @@ const Discussion = () => {
                   <h2 className="text-white font-semibold truncate">{discussion.user || 'Anonymous'}</h2>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span
-                      className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider ${
-                        discussion.role === 'Admin'
-                          ? 'bg-red-500/20 text-red-300'
-                          : discussion.role === 'Faculty'
-                            ? 'bg-yellow-500/20 text-yellow-300'
-                            : 'bg-blue-500/20 text-blue-300'
-                      }`}
+                      className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider ${discussion.role === 'Admin'
+                        ? 'bg-red-500/20 text-red-300'
+                        : discussion.role === 'Faculty'
+                          ? 'bg-yellow-500/20 text-yellow-300'
+                          : 'bg-blue-500/20 text-blue-300'
+                        }`}
                     >
                       {discussion.role}
                     </span>
@@ -177,13 +176,12 @@ const Discussion = () => {
                       <div className="flex flex-wrap items-center gap-2 mb-1.5">
                         <span className="text-white font-medium text-sm">{reply.user || 'Anonymous'}</span>
                         <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                            reply.role === 'Admin'
-                              ? 'bg-red-500/20 text-red-300'
-                              : reply.role === 'Faculty'
-                                ? 'bg-yellow-500/20 text-yellow-300'
-                                : 'bg-blue-500/20 text-blue-300'
-                          }`}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${reply.role === 'Admin'
+                            ? 'bg-red-500/20 text-red-300'
+                            : reply.role === 'Faculty'
+                              ? 'bg-yellow-500/20 text-yellow-300'
+                              : 'bg-blue-500/20 text-blue-300'
+                            }`}
                         >
                           {reply.role}
                         </span>

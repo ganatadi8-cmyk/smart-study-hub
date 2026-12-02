@@ -41,6 +41,7 @@ app.use('/api/resources', require('./routes/resources'));
 app.use('/api/users', require('./routes/users'));
 app.use('/api/tests', require('./routes/tests'));
 app.use('/api/discussions', require('./routes/discussions'));
+app.use('/api/planner', require('./routes/planner'));
 app.use('/api/ai', require('./routes/ai'));
 
 app.use((req, res) => res.status(404).json({ error: 'Route not found.' }));

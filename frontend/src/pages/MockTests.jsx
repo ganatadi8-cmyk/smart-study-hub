@@ -2,6 +2,13 @@ import { apiUrl } from '../services/api';
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { EmptyState, ErrorBanner, LoadingSpinner } from '../components/StatusViews';
+import { FiClock } from 'react-icons/fi';
+
+function formatClock(totalSeconds) {
+  const mins = Math.floor(Math.max(0, totalSeconds) / 60);
+  const secs = Math.max(0, totalSeconds) % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 const MockTests = () => {
   const { currentUser } = useAuth();
@@ -12,6 +19,7 @@ const MockTests = () => {
   const [answers, setAnswers] = useState({});
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [secondsLeft, setSecondsLeft] = useState(0);
 
   const fetchTests = async () => {
     setLoading(true);
@@ -32,10 +40,19 @@ const MockTests = () => {
     fetchTests();
   }, []);
 
+  useEffect(() => {
+    if (!activeTest || result) return undefined;
+    const timer = setInterval(() => {
+      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeTest, result]);
+
   const handleStartTest = (test) => {
     setActiveTest(test);
     setAnswers({});
     setResult(null);
+    setSecondsLeft((Number(test.durationMinutes) || 10) * 60);
     setError('');
   };
 
@@ -113,6 +130,9 @@ const MockTests = () => {
                     <span className="bg-purple-500/15 text-purple-300 px-3 py-1 rounded-full border border-purple-500/30">
                       {test.questions?.length || 0} Questions
                     </span>
+                    <span className="bg-amber-500/15 text-amber-300 px-3 py-1 rounded-full border border-amber-500/30 inline-flex items-center gap-1">
+                      <FiClock aria-hidden="true" /> {test.durationMinutes || 10} min
+                    </span>
                   </div>
                 </div>
                 <button
@@ -176,16 +196,42 @@ const MockTests = () => {
         </div>
       ) : (
         <div className="glass p-5 sm:p-8 rounded-2xl border border-white/15">
-          <div className="flex justify-between items-center mb-6 border-b border-white/10 pb-4 gap-3">
-            <h2 className="text-xl sm:text-2xl font-bold text-white">{activeTest.subject} Test</h2>
-            <button
-              type="button"
-              onClick={() => setActiveTest(null)}
-              className="min-h-[44px] px-4 text-slate-300 hover:text-white rounded-lg border border-white/15"
-            >
-              Cancel
-            </button>
+          <div className="flex flex-wrap justify-between items-center mb-6 border-b border-white/10 pb-4 gap-3">
+            <div>
+              <h2 className="text-xl sm:text-2xl font-bold text-white">{activeTest.subject} Test</h2>
+              <p className="text-xs text-slate-300 mt-1">
+                {Object.keys(answers).length} of {activeTest.questions.length} answered
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <div
+                className={`min-h-[44px] px-4 py-2 rounded-xl border font-mono font-bold inline-flex items-center gap-2 ${
+                  secondsLeft === 0
+                    ? 'bg-red-500/20 border-red-500/50 text-red-300'
+                    : secondsLeft <= 60
+                      ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                      : 'bg-blue-500/15 border-blue-500/30 text-blue-300'
+                }`}
+                aria-label="Time remaining"
+              >
+                <FiClock aria-hidden="true" />
+                {secondsLeft === 0 ? "Time's up" : formatClock(secondsLeft)}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTest(null)}
+                className="min-h-[44px] px-4 text-slate-300 hover:text-white rounded-lg border border-white/15"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
+
+          {secondsLeft === 0 && (
+            <div role="status" className="mb-6 p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-sm">
+              Your timer has ended — complete any remaining questions and submit when ready.
+            </div>
+          )}
 
           <div className="space-y-6">
             {activeTest.questions.map((q, qIndex) => (

@@ -33,9 +33,12 @@ const Navbar = () => {
       <Link to="/library" onClick={closeMenu} className={linkClass}>Library</Link>
       <Link to="/discussion" onClick={closeMenu} className="min-h-[44px] px-2 inline-flex items-center hover:text-purple-400 transition-colors">Forum</Link>
       {currentUser && (
-        <Link to="/leaderboard" onClick={closeMenu} className="min-h-[44px] px-2 inline-flex items-center hover:text-yellow-400 text-yellow-400 transition-colors font-medium">
-          Leaderboard
-        </Link>
+        <>
+          <Link to="/planner" onClick={closeMenu} className={linkClass}>Planner</Link>
+          <Link to="/leaderboard" onClick={closeMenu} className="min-h-[44px] px-2 inline-flex items-center hover:text-yellow-400 text-yellow-400 transition-colors font-medium">
+            Leaderboard
+          </Link>
+        </>
       )}
       {currentUser ? (
         <>
@@ -54,7 +57,8 @@ const Navbar = () => {
           {currentUser.role === 'Admin' && (
             <>
               <Link to="/admin-dashboard" onClick={closeMenu} className={badgeLinkClass}>Admin Panel</Link>
-              <Link to="/upload" onClick={closeMenu} className={badgeLinkClass}>Upload Resource</Link>
+              <Link to="/faculty-dashboard" onClick={closeMenu} className={badgeLinkClass}>Tests</Link>
+              <Link to="/upload" onClick={closeMenu} className={badgeLinkClass}>Upload</Link>
             </>
           )}
           <button

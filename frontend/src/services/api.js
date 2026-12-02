@@ -63,7 +63,7 @@ export async function apiLogout(token) {
   await fetch(apiUrl('/auth/logout'), {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
-  }).catch(() => {});
+  }).catch(() => { });
 }
 
 export async function loadProfile(token) {

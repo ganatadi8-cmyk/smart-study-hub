@@ -7,6 +7,8 @@ const state = {
   users: new Map(),
   resources: new Map(),
   resourceChunks: new Map(),
+  bookmarks: new Set(),
+  studyTasks: new Map(),
   tests: new Map(),
   testAttempts: new Map(),
   discussions: new Map(),
@@ -58,6 +60,13 @@ async function runSql(sql, params = []) {
   if (q.includes('FROM users WHERE email = $1')) {
     const row = [...state.users.values()].find((u) => u.email === params[0]);
     return { rows: row ? [{ ...row }] : [] };
+  }
+  if (q.startsWith('UPDATE users SET role = $1, token_version = token_version + 1 WHERE id = $2')) {
+    const u = state.users.get(params[1]);
+    if (!u) return { rows: [] };
+    u.role = params[0];
+    u.token_version += 1;
+    return { rows: [{ ...u }] };
   }
   if (q.startsWith('UPDATE users SET token_version = token_version + 1 WHERE id = $1')) {
     const row = state.users.get(params[0]);
@@ -255,13 +264,88 @@ async function runSql(sql, params = []) {
     return { rows: rows.map((r) => ({ ...r })) };
   }
 
+  // BOOKMARKS
+  if (q.includes('FROM bookmarks b JOIN resources r')) {
+    const uid = params[0];
+    const rows = [];
+    for (const key of state.bookmarks) {
+      const [bUid, rId] = key.split(':');
+      if (bUid === uid) {
+        const r = state.resources.get(rId);
+        if (r && r.status === 'ready') rows.push({ ...r });
+      }
+    }
+    return { rows };
+  }
+  if (q.startsWith('INSERT INTO bookmarks')) {
+    state.bookmarks.add(`${params[0]}:${params[1]}`);
+    return { rows: [] };
+  }
+  if (q.startsWith('DELETE FROM bookmarks WHERE user_id = $1 AND resource_id = $2')) {
+    state.bookmarks.delete(`${params[0]}:${params[1]}`);
+    return { rows: [] };
+  }
+
+  // STUDY PLANNER
+  if (q.includes('FROM study_tasks WHERE user_id = $1')) {
+    const rows = [...state.studyTasks.values()]
+      .filter((t) => t.user_id === params[0])
+      .map((t) => ({ ...t }));
+    return { rows };
+  }
+  if (q.startsWith('INSERT INTO study_tasks')) {
+    const [id, user_id, title, subject, kind, due_date, created_at] = params;
+    const row = { id, user_id, title, subject, kind, due_date, completed: false, created_at };
+    state.studyTasks.set(id, row);
+    return { rows: [{ ...row }] };
+  }
+  if (q.startsWith('SELECT id, title, subject, kind, due_date, completed FROM study_tasks WHERE id = $1 AND user_id = $2')) {
+    const t = state.studyTasks.get(params[0]);
+    return { rows: t && t.user_id === params[1] ? [{ ...t }] : [] };
+  }
+  if (q.startsWith('UPDATE study_tasks SET completed = $1')) {
+    const [completed, title, subject, due_date, id, user_id] = params;
+    const t = state.studyTasks.get(id);
+    if (!t || t.user_id !== user_id) return { rows: [] };
+    Object.assign(t, { completed, title, subject, due_date });
+    return { rows: [{ ...t }] };
+  }
+  if (q.startsWith('DELETE FROM study_tasks WHERE id = $1 AND user_id = $2')) {
+    const t = state.studyTasks.get(params[0]);
+    if (!t || t.user_id !== params[1]) return { rows: [] };
+    state.studyTasks.delete(params[0]);
+    return { rows: [{ id: params[0] }] };
+  }
+
   // TESTS & ATTEMPTS
-  if (q.startsWith('SELECT id, subject, branch, questions FROM tests')) {
+  if (q.startsWith('SELECT id, subject, branch, duration_minutes, created_by, questions FROM tests')) {
     let rows = [...state.tests.values()];
     if (q.includes('WHERE branch = $1')) {
       rows = rows.filter((t) => t.branch === params[0]);
     }
     return { rows: rows.map((t) => structuredClone(t)) };
+  }
+  if (q.startsWith('INSERT INTO tests')) {
+    const [id, subject, branch, duration_minutes, created_by, questionsJson] = params;
+    const row = {
+      id,
+      subject,
+      branch,
+      duration_minutes,
+      created_by,
+      questions: JSON.parse(questionsJson),
+      created_at: new Date().toISOString(),
+    };
+    state.tests.set(id, row);
+    return { rows: [] };
+  }
+  if (q.startsWith('SELECT id, created_by FROM tests WHERE id = $1')) {
+    const t = state.tests.get(params[0]);
+    return { rows: t ? [{ id: t.id, created_by: t.created_by }] : [] };
+  }
+  if (q.startsWith('DELETE FROM tests WHERE id = $1')) {
+    state.tests.delete(params[0]);
+    return { rows: [] };
   }
   if (q.startsWith('SELECT result FROM test_attempts WHERE id = $1')) {
     const a = state.testAttempts.get(params[0]);
@@ -383,6 +467,8 @@ beforeEach(() => {
   state.users.clear();
   state.resources.clear();
   state.resourceChunks.clear();
+  state.bookmarks.clear();
+  state.studyTasks.clear();
   state.tests.clear();
   state.testAttempts.clear();
   state.discussions.clear();
@@ -443,6 +529,8 @@ beforeEach(() => {
     id: 'test-1',
     subject: 'DSA',
     branch: 'CSE',
+    duration_minutes: 15,
+    created_by: 'faculty-1',
     questions: [
       {
         question: 'LIFO structure?',
@@ -538,7 +626,8 @@ test('student cannot access administrator users list', async () => {
 test('test listing contains neither answers nor instructor fields', async () => {
   const response = await request('/tests');
   const [data] = await response.json();
-  assert.deepEqual(Object.keys(data).sort(), ['branch', 'id', 'questions', 'subject']);
+  assert.deepEqual(Object.keys(data).sort(), ['branch', 'createdBy', 'durationMinutes', 'id', 'questions', 'subject']);
+  assert.equal(data.durationMinutes, 15);
   assert.deepEqual(data.questions, [{ question: 'LIFO structure?', options: ['Stack', 'Queue'] }]);
 });
 
@@ -895,4 +984,91 @@ test('discussions validate strings and preserve concurrent replies', async () =>
 
   const list = await (await request('/discussions')).json();
   assert.equal(list[0].replies.length, 2);
+});
+
+test('admin role manager enforces Admin permission, rejects self-change, and revokes old tokens', async () => {
+  const oldStudentToken = tokenFor('student-1');
+  assert.equal(
+    (await request('/users/student-1/role', { method: 'PATCH', token: oldStudentToken, body: { role: 'Faculty' } })).status,
+    403
+  );
+  assert.equal(
+    (await request('/users/admin-1/role', { method: 'PATCH', token: tokenFor('admin-1'), body: { role: 'Student' } })).status,
+    400
+  );
+  const promoted = await request('/users/student-1/role', {
+    method: 'PATCH',
+    token: tokenFor('admin-1'),
+    body: { role: 'Faculty' },
+  });
+  assert.equal(promoted.status, 200);
+  assert.equal((await promoted.json()).user.role, 'Faculty');
+  assert.equal((await request('/users/profile', { token: oldStudentToken })).status, 401);
+});
+
+test('bookmarks save, list, and remove ready resources per user', async () => {
+  const created = await upload(form({ name: null, type: 'Video', videoURL: 'https://example.com/video' }));
+  const { id } = await created.json();
+  const studentToken = tokenFor('student-1');
+
+  assert.equal((await request(`/users/bookmarks/${id}`, { method: 'POST', token: studentToken })).status, 201);
+  const list = await (await request('/users/bookmarks', { token: studentToken })).json();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, id);
+
+  assert.equal((await request(`/users/bookmarks/${id}`, { method: 'DELETE', token: studentToken })).status, 200);
+  const emptyList = await (await request('/users/bookmarks', { token: studentToken })).json();
+  assert.equal(emptyList.length, 0);
+});
+
+test('study planner isolates tasks and exams per user', async () => {
+  const studentToken = tokenFor('student-1');
+  const facultyToken = tokenFor('faculty-1');
+
+  const created = await request('/planner', {
+    method: 'POST',
+    token: studentToken,
+    body: { title: 'DBMS Unit 3 Exam', subject: 'DBMS', kind: 'exam', dueDate: '2026-12-20' },
+  });
+  assert.equal(created.status, 201);
+  const item = await created.json();
+  assert.equal(item.kind, 'exam');
+
+  // Faculty cannot read or modify Student's task
+  assert.equal((await request('/planner', { token: facultyToken }).then((r) => r.json())).length, 0);
+  assert.equal(
+    (await request(`/planner/${item.id}`, { method: 'PATCH', token: facultyToken, body: { completed: true } })).status,
+    404
+  );
+
+  const toggled = await request(`/planner/${item.id}`, {
+    method: 'PATCH',
+    token: studentToken,
+    body: { completed: true },
+  });
+  assert.equal(toggled.status, 200);
+  assert.equal((await toggled.json()).completed, true);
+
+  assert.equal((await request(`/planner/${item.id}`, { method: 'DELETE', token: studentToken })).status, 200);
+});
+
+test('faculty can create and delete mock tests while students cannot', async () => {
+  const payload = {
+    subject: 'Operating Systems',
+    branch: 'IT',
+    durationMinutes: 20,
+    questions: [
+      { question: 'Which algorithm can cause starvation?', options: ['FCFS', 'SJF'], correctAnswer: 'SJF' },
+    ],
+  };
+
+  assert.equal((await request('/tests', { method: 'POST', token: tokenFor('student-1'), body: payload })).status, 403);
+  const created = await request('/tests', { method: 'POST', token: tokenFor('faculty-1'), body: payload });
+  assert.equal(created.status, 201);
+  const { test: createdTest } = await created.json();
+  assert.equal(createdTest.durationMinutes, 20);
+  assert.equal(createdTest.questions[0].correctAnswer, undefined);
+
+  assert.equal((await request(`/tests/${createdTest.id}`, { method: 'DELETE', token: tokenFor('student-1') })).status, 403);
+  assert.equal((await request(`/tests/${createdTest.id}`, { method: 'DELETE', token: tokenFor('faculty-1') })).status, 200);
 });

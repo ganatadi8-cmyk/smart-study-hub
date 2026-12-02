@@ -24,6 +24,7 @@ const FacultyDashboard = lazy(() => import('./pages/FacultyDashboard'));
 const MockTests = lazy(() => import('./pages/MockTests'));
 const Leaderboard = lazy(() => import('./pages/Leaderboard'));
 const Discussion = lazy(() => import('./pages/Discussion'));
+const Planner = lazy(() => import('./pages/Planner'));
 const EmailVerification = lazy(() => import('./pages/EmailVerification'));
 
 function AccountNotice() {
@@ -113,6 +114,14 @@ function App() {
                     element={
                       <ProtectedRoute>
                         <Discussion />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/planner"
+                    element={
+                      <ProtectedRoute>
+                        <Planner />
                       </ProtectedRoute>
                     }
                   />
