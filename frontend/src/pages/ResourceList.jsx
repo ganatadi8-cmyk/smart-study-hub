@@ -19,12 +19,14 @@ const Resources = () => {
   useEffect(() => {
     const fetchResources = async () => {
       setLoading(true);
+      setError(null);
       try {
-        const url = new URL(apiUrl('/resources'));
-        url.searchParams.append('branch', branchId.toUpperCase());
-        url.searchParams.append('type', typeId);
-        
-        const response = await fetch(url.toString());
+        const params = new URLSearchParams({
+          branch: branchId.toUpperCase(),
+          type: typeId,
+        });
+
+        const response = await fetch(apiUrl(`/resources?${params.toString()}`));
         if (!response.ok) throw new Error('Network response was not ok');
         
         const fetchedResources = await response.json();
@@ -51,8 +53,9 @@ const Resources = () => {
 
   const filteredResources = resources.filter(res => {
     const matchesSubject = selectedSubject === 'All' || res.subject === selectedSubject;
-    const matchesSearch = res.title?.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          res.subject?.toLowerCase().includes(searchQuery.toLowerCase());
+    const term = searchQuery.toLowerCase();
+    const matchesSearch = (res.title || '').toLowerCase().includes(term) ||
+                          (res.subject || '').toLowerCase().includes(term);
     return matchesSubject && matchesSearch;
   });
 
