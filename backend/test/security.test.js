@@ -427,6 +427,7 @@ process.env.PUBLIC_API_URL = 'http://localhost:5000/api';
 process.env.AI_REQUESTS_PER_HOUR = '2';
 process.env.AI_GLOBAL_REQUESTS_PER_HOUR = '3';
 delete process.env.OPENAI_API_KEY;
+delete process.env.GEMINI_API_KEY;
 
 const dbPath = require.resolve('../config/db');
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: fakeDb };
@@ -1071,4 +1072,52 @@ test('faculty can create and delete mock tests while students cannot', async () 
 
   assert.equal((await request(`/tests/${createdTest.id}`, { method: 'DELETE', token: tokenFor('student-1') })).status, 403);
   assert.equal((await request(`/tests/${createdTest.id}`, { method: 'DELETE', token: tokenFor('faculty-1') })).status, 200);
+});
+
+test('AI chat supports Gemini API with model fallback and leading assistant trimming', async () => {
+  const originalFetch = globalThis.fetch;
+  const geminiCalls = [];
+  process.env.GEMINI_API_KEY = 'test-gemini-key';
+  delete process.env.GEMINI_MODEL;
+
+  globalThis.fetch = async (url, init) => {
+    const urlStr = String(url);
+    if (!urlStr.startsWith('https://generativelanguage.googleapis.com/')) {
+      return originalFetch(url, init);
+    }
+    geminiCalls.push({ url: urlStr, headers: init.headers, body: JSON.parse(init.body) });
+    if (geminiCalls.length === 1) {
+      return new Response('model not found', { status: 404 });
+    }
+    return new Response(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: 'A stack follows LIFO.' }] } }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  try {
+    const res = await request('/ai/chat', {
+      method: 'POST',
+      token: tokenFor('student-1'),
+      body: {
+        messages: [
+          { role: 'assistant', content: 'Hi there!' },
+          { role: 'user', content: 'Explain stack briefly' },
+        ],
+      },
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.deepEqual(data, { role: 'assistant', content: 'A stack follows LIFO.' });
+    assert.equal(geminiCalls.length, 2);
+    assert.equal(geminiCalls[0].headers['x-goog-api-key'], 'test-gemini-key');
+    assert.deepEqual(geminiCalls[0].body.contents, [
+      { role: 'user', parts: [{ text: 'Explain stack briefly' }] },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete process.env.GEMINI_API_KEY;
+  }
 });

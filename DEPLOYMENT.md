@@ -20,7 +20,9 @@ In your Vercel project → **Settings → Environment Variables**, add:
 | `JWT_SECRET` | Recommended | Long random string for signing auth tokens (falls back to a key derived from `DATABASE_URL` if omitted) |
 | `CORS_ORIGINS` | Recommended | `https://smart-study-hub-eta.vercel.app` |
 | `PUBLIC_API_URL` | Optional | Defaults to `/api` on same-origin Vercel deployments |
-| `OPENAI_API_KEY` | Optional | OpenAI key to enable the AI Study Assistant |
+| `GEMINI_API_KEY` | Optional | Free Google AI Studio Gemini key to enable the AI Study Assistant |
+| `GEMINI_MODEL` | Optional | Override default Gemini Flash model |
+| `OPENAI_API_KEY` | Optional | OpenAI key (used if `GEMINI_API_KEY` is not set) |
 | `OPENAI_MODEL` | Optional | Defaults to `gpt-4o-mini` |
 
 No `VITE_*` frontend variables are required when frontend and `/api` share the same Vercel project (`VITE_API_URL` defaults to `/api` in production).

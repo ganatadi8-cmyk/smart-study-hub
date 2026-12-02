@@ -5,7 +5,7 @@ An engineering study platform with branch-based materials, faculty uploads, stud
 ## Stack and layout
 
 - `frontend/`: React, Vite, Tailwind CSS, JWT-authenticated API client.
-- `backend/`: Express, PostgreSQL (`pg`, designed for **Neon PostgreSQL**), built-in `scrypt` password hashing & HS256 JWT auth, OpenAI (optional).
+- `backend/`: Express, PostgreSQL (`pg`, designed for **Neon PostgreSQL**), built-in `scrypt` password hashing & HS256 JWT auth, Gemini / OpenAI (optional).
 - `api/[...path].js` + root `vercel.json`: single-project Vercel deployment serving `frontend/dist` and routing `/api/*` to the Express backend.
 - `backend/test/`: HTTP regression tests with an isolated in-memory database adapter. No credentials or paid API calls required.
 
@@ -17,7 +17,7 @@ Use Node **24 LTS** (`.nvmrc`), npm, and a PostgreSQL database (such as **Neon**
    ```dotenv
    DATABASE_URL=postgresql://user:password@ep-example.region.aws.neon.tech/neondb?sslmode=require
    ```
-   Optionally set `JWT_SECRET` and `OPENAI_API_KEY`.
+   Optionally set `JWT_SECRET` and `GEMINI_API_KEY` (or `OPENAI_API_KEY`).
 2. In one terminal:
    ```sh
    cd backend
@@ -53,7 +53,7 @@ Role changes increment `token_version`, revoking existing sessions so the user m
 - Resources are public to browse/download. Only verified Faculty/Admin accounts can upload. Deletion requires Faculty/Admin plus ownership (or Admin).
 - Documents: PDF, DOCX, PPTX, up to **100 MB** total (files over 4 MB on Vercel / 10 MB locally are automatically uploaded and downloaded in 2.5 MB chunks stored in PostgreSQL `resource_chunks`). Videos use HTTPS links.
 - Test listings omit answers. A PostgreSQL transaction saves the first completed attempt and awards points once.
-- AI requires `OPENAI_API_KEY` and enforces per-user and global hourly limits stored in `ai_rate_limits`.
+- AI requires `GEMINI_API_KEY` (or `OPENAI_API_KEY`) and enforces per-user and global hourly limits stored in `ai_rate_limits`.
 
 ## Checks
 
