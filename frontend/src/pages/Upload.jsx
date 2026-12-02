@@ -2,34 +2,40 @@ import { apiUrl } from '../services/api';
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { ErrorBanner } from '../components/StatusViews';
 
 const Upload = () => {
   const { currentUser } = useAuth();
   const navigate = useNavigate();
   const [uploadConfig, setUploadConfig] = useState(null);
   const [configError, setConfigError] = useState('');
+
   const loadUploadConfig = () => {
     let active = true;
     setConfigError('');
-    fetch(apiUrl('/resources/upload-config')).then(async response => {
-      if (!response.ok) throw new Error('Unable to load upload limits. Retry to enable file uploads.');
-      const config = await response.json();
-      if (active) setUploadConfig(config);
-    }).catch(err => {
-      if (active) setConfigError(err.message);
-    });
-    return () => { active = false; };
+    fetch(apiUrl('/resources/upload-config'))
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Unable to load upload limits. Retry to enable file uploads.');
+        const config = await response.json();
+        if (active) setUploadConfig(config);
+      })
+      .catch((err) => {
+        if (active) setConfigError(err.message);
+      });
+    return () => {
+      active = false;
+    };
   };
+
   useEffect(() => loadUploadConfig(), []);
-  
+
   const [formData, setFormData] = useState({
     title: '',
     branch: 'CSE',
     subject: '',
     type: 'Notes',
     description: '',
-    videoURL: ''
+    videoURL: '',
   });
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -38,110 +44,138 @@ const Upload = () => {
   const handleChange = (e) => {
     const { name, value } = e.target;
     if (name === 'type') setFile(null);
-    setFormData(prev => ({ ...prev, [name]: value }));
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
   const handleFileChange = (e) => {
     const selected = e.target.files[0];
-    if (!selected) { setFile(null); return; }
-    if (!uploadConfig?.fileUploadsEnabled) { setError('Document uploads are unavailable until file storage is enabled.'); setFile(null); e.target.value = ''; return; }
-    if (selected.size > uploadConfig.maxFileBytes || !/\.(pdf|docx|pptx)$/i.test(selected.name)) {
-      setError(uploadConfig ? `Choose a PDF, DOCX or PPTX file up to ${uploadConfig.maxFileMB} MB.` : 'Upload settings are not available yet.'); setFile(null); e.target.value = ''; return;
+    if (!selected) {
+      setFile(null);
+      return;
     }
-    setError(''); setFile(selected);
+    if (!uploadConfig?.fileUploadsEnabled) {
+      setError('Document uploads are unavailable until file storage is enabled.');
+      setFile(null);
+      e.target.value = '';
+      return;
+    }
+    if (selected.size > uploadConfig.maxFileBytes || !/\.(pdf|docx|pptx)$/i.test(selected.name)) {
+      setError(`Choose a PDF, DOCX or PPTX file up to ${uploadConfig.maxFileMB} MB.`);
+      setFile(null);
+      e.target.value = '';
+      return;
+    }
+    setError('');
+    setFile(selected);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!currentUser.emailVerified) return setError('Verify your email from the verification page before uploading.');
-    if (!file && !(formData.type === 'Video' && formData.videoURL !== '')) {
-      return setError("Please provide a file or a video link.");
+    if (!currentUser?.emailVerified) {
+      return setError('Verify your email before uploading.');
     }
-    
+    if (!formData.title.trim() || formData.title.trim().length > 200) {
+      return setError('Please provide a resource title (1–200 characters).');
+    }
+    if (!formData.subject.trim() || formData.subject.trim().length > 200) {
+      return setError('Please provide a subject or tag (1–200 characters).');
+    }
+    if (formData.description.length > 5000) {
+      return setError('Description must be 5,000 characters or fewer.');
+    }
+
+    if (formData.type === 'Video') {
+      try {
+        const parsed = new URL(formData.videoURL.trim());
+        if (parsed.protocol !== 'https:') throw new Error('HTTPS required');
+      } catch {
+        return setError('Please enter a valid HTTPS video URL (starting with https://).');
+      }
+    } else if (!file) {
+      return setError('Please choose a PDF, DOCX, or PPTX file to upload.');
+    }
+
     setLoading(true);
     setError('');
 
     try {
       const token = await currentUser.getIdToken();
       const formDataToSend = new FormData();
-      formDataToSend.append('title', formData.title);
+      formDataToSend.append('title', formData.title.trim());
       formDataToSend.append('branch', formData.branch);
-      formDataToSend.append('subject', formData.subject);
+      formDataToSend.append('subject', formData.subject.trim());
       formDataToSend.append('type', formData.type);
-      formDataToSend.append('description', formData.description);
-      
-      if (formData.type === 'Video' && formData.videoURL) {
-        formDataToSend.append('videoURL', formData.videoURL);
-      }
-      if (formData.type !== 'Video' && file) {
+      formDataToSend.append('description', formData.description.trim());
+
+      if (formData.type === 'Video') {
+        formDataToSend.append('videoURL', formData.videoURL.trim());
+      } else if (file) {
         formDataToSend.append('file', file);
       }
 
       const response = await fetch(apiUrl('/resources/upload-resource'), {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        },
-        body: formDataToSend
+        headers: { Authorization: `Bearer ${token}` },
+        body: formDataToSend,
       });
 
       if (!response.ok) {
-        const errData = await response.json();
+        const errData = await response.json().catch(() => ({}));
         throw new Error(errData.error || 'Network error occurred during upload.');
       }
-      
-      setLoading(false);
+
       navigate(`/resources/${formData.branch.toLowerCase()}/${formData.type}`);
     } catch (err) {
       console.error(err);
-      setError("An error occurred: " + err.message);
+      setError(err.message || 'Upload failed.');
+    } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-6 py-10">
-      <motion.div 
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="glass p-8 md:p-12 rounded-2xl relative overflow-hidden"
-      >
-        <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-green-400 to-blue-500"></div>
-        
-        <h1 className="text-3xl font-bold text-white mb-2">Upload Resource</h1>
-        <p className="text-gray-400 mb-8">Share your study materials with the community.</p>
+    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
+      <div className="glass p-6 sm:p-10 rounded-2xl relative overflow-hidden">
+        <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-green-400 to-blue-500" />
 
-        {(error || configError) && (
-          <div className="bg-red-500/20 text-red-300 p-4 rounded-xl mb-6 border border-red-500/50 flex items-center justify-between gap-4">
-            <span>{error || configError}</span>
-            {configError && !uploadConfig && (
-              <button type="button" onClick={loadUploadConfig} className="underline text-sm shrink-0">Retry</button>
-            )}
-          </div>
-        )}
+        <h1 className="text-2xl sm:text-3xl font-bold text-white mb-2">Upload Resource</h1>
+        <p className="text-slate-300 mb-6">Share your study materials with the community.</p>
 
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="mb-6">
+          <ErrorBanner
+            message={error || configError}
+            onRetry={configError && !uploadConfig ? loadUploadConfig : undefined}
+          />
+        </div>
+
+        <form onSubmit={handleSubmit} noValidate className="space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div>
-              <label className="block text-gray-300 text-sm font-medium mb-2">Resource Title</label>
-              <input 
-                type="text" 
+              <label htmlFor="upload-title" className="block text-slate-200 text-sm font-medium mb-1.5">
+                Resource Title
+              </label>
+              <input
+                id="upload-title"
+                type="text"
                 name="title"
                 required
                 value={formData.title}
                 onChange={handleChange}
-                className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all"
+                className="w-full min-h-[44px] bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 text-white placeholder-slate-400"
                 placeholder="e.g. Data Structures Full Notes"
               />
             </div>
-            
+
             <div>
-              <label className="block text-gray-300 text-sm font-medium mb-2">Branch</label>
-              <select 
+              <label htmlFor="upload-branch" className="block text-slate-200 text-sm font-medium mb-1.5">
+                Branch
+              </label>
+              <select
+                id="upload-branch"
                 name="branch"
                 value={formData.branch}
                 onChange={handleChange}
-                className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all appearance-none [&>option]:bg-gray-900"
+                className="w-full min-h-[44px] bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 text-white [&>option]:bg-slate-900 [&>option]:text-white"
               >
                 <option value="CSE">Computer Science Engineering (CSE)</option>
                 <option value="IT">Information Technology (IT)</option>
@@ -149,100 +183,118 @@ const Upload = () => {
                 <option value="EEE">Electrical Engineering (EEE)</option>
                 <option value="MECH">Mechanical Engineering (MECH)</option>
                 <option value="CIVIL">Civil Engineering (CIVIL)</option>
-                <option value="AI">AI & Data Science</option>
+                <option value="AI">AI &amp; Data Science</option>
                 <option value="AERO">Aerospace Engineering</option>
                 <option value="CHEM">Chemical Engineering</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-gray-300 text-sm font-medium mb-2">Subject / Tag</label>
-              <input 
-                type="text" 
+              <label htmlFor="upload-subject" className="block text-slate-200 text-sm font-medium mb-1.5">
+                Subject / Tag
+              </label>
+              <input
+                id="upload-subject"
+                type="text"
                 name="subject"
                 required
                 value={formData.subject}
                 onChange={handleChange}
-                className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all"
-                placeholder="e.g. Computer Science"
+                className="w-full min-h-[44px] bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 text-white placeholder-slate-400"
+                placeholder="e.g. DBMS"
               />
             </div>
-          </div>
 
-          <div>
-            <label className="block text-gray-300 text-sm font-medium mb-2">Resource Type</label>
-            <select 
-              name="type"
-              value={formData.type}
-              onChange={handleChange}
-              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all appearance-none [&>option]:bg-gray-900"
-            >
-              <option value="Notes">Notes</option>
-              <option value="PPT">PPT Presentation</option>
-              <option value="Video">Video Link</option>
-              <option value="Previous Paper">Previous Exam Paper</option>
-            </select>
+            <div>
+              <label htmlFor="upload-type" className="block text-slate-200 text-sm font-medium mb-1.5">
+                Resource Type
+              </label>
+              <select
+                id="upload-type"
+                name="type"
+                value={formData.type}
+                onChange={handleChange}
+                className="w-full min-h-[44px] bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 text-white [&>option]:bg-slate-900 [&>option]:text-white"
+              >
+                <option value="Notes">Notes</option>
+                <option value="PPT">PPT Presentation</option>
+                <option value="Video">Video Link</option>
+                <option value="Previous Paper">Previous Exam Paper</option>
+              </select>
+            </div>
           </div>
 
           {formData.type === 'Video' && (
-             <div>
-               <label className="block text-gray-300 text-sm font-medium mb-2">Video Link (HTTPS required)</label>
-               <input 
-                 type="url" 
-                 name="videoURL"
-                 required
-                 value={formData.videoURL}
-                 onChange={handleChange}
-                 className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all"
-                 placeholder="https://youtube.com/watch?v=..."
-               />
-             </div>
+            <div>
+              <label htmlFor="upload-video" className="block text-slate-200 text-sm font-medium mb-1.5">
+                Video Link (HTTPS required)
+              </label>
+              <input
+                id="upload-video"
+                type="url"
+                name="videoURL"
+                required
+                value={formData.videoURL}
+                onChange={handleChange}
+                className="w-full min-h-[44px] bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 text-white placeholder-slate-400"
+                placeholder="https://youtube.com/watch?v=..."
+              />
+            </div>
           )}
 
           <div>
-            <label className="block text-gray-300 text-sm font-medium mb-2">Description</label>
-            <textarea 
+            <label htmlFor="upload-desc" className="block text-slate-200 text-sm font-medium mb-1.5">
+              Description
+            </label>
+            <textarea
+              id="upload-desc"
               name="description"
-              required
               rows="4"
               value={formData.description}
               onChange={handleChange}
-              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all resize-none"
+              className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-3 text-white placeholder-slate-400 resize-y"
               placeholder="Provide a brief description of the contents..."
-            ></textarea>
+            />
           </div>
 
-          {formData.type !== 'Video' && <div>
-            {uploadConfig && !uploadConfig.fileUploadsEnabled && <p className="text-amber-300 mb-3">Document uploads are unavailable until file storage is enabled. You can share an HTTPS video link instead.</p>}
-            <label className="block text-gray-300 text-sm font-medium mb-2">Upload File (PDF, PPTX, DOCX; maximum {uploadConfig?.maxFileMB ?? '…'} MB)</label>
-            <div className="border-2 border-dashed border-white/20 hover:border-blue-500/50 rounded-xl p-8 text-center transition-all bg-white/5 relative">
-                <input 
-                  type="file" 
-                  onChange={handleFileChange} 
-                  className="absolute inset-x-0 inset-y-0 w-full h-full opacity-0 cursor-pointer"
+          {formData.type !== 'Video' && (
+            <div>
+              <label htmlFor="upload-file" className="block text-slate-200 text-sm font-medium mb-1.5">
+                Upload File (PDF, PPTX, DOCX; maximum {uploadConfig?.maxFileMB ?? '…'} MB)
+              </label>
+              <div className="border-2 border-dashed border-white/25 hover:border-blue-500/60 rounded-xl p-6 sm:p-8 text-center transition-all bg-white/5 relative">
+                <input
+                  id="upload-file"
+                  type="file"
+                  onChange={handleFileChange}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                   accept=".pdf,.docx,.pptx"
                   disabled={!uploadConfig?.fileUploadsEnabled}
-                  required={!(formData.type === 'Video' && formData.videoURL)}
                 />
-              <div className="text-gray-400">
-                {file ? (
-                  <span className="text-blue-400 font-medium">{file.name}</span>
-                ) : (
-                  <span>Drag and drop your file here or click to browse</span>
-                )}
+                <div className="text-slate-300 text-sm sm:text-base">
+                  {file ? (
+                    <span className="text-blue-400 font-semibold break-all">{file.name}</span>
+                  ) : (
+                    <span>Drag and drop your file here or tap to browse</span>
+                  )}
+                </div>
               </div>
             </div>
-          </div>}
+          )}
 
-          <button 
-            type="submit" 
+          <button
+            type="submit"
             disabled={loading || (formData.type !== 'Video' && (!uploadConfig || !uploadConfig.fileUploadsEnabled))}
-            className="w-full bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-bold py-4 px-4 rounded-xl transition-all shadow-[0_0_15px_rgba(59,130,246,0.3)] disabled:opacity-50"
+            className="w-full min-h-[48px] bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-bold py-3.5 px-4 rounded-xl transition-all shadow-[0_0_15px_rgba(59,130,246,0.3)] disabled:opacity-50"
           >
-            {loading ? 'Uploading…' : (formData.type !== 'Video' && !uploadConfig && !configError) ? 'Loading upload settings…' : 'Submit Resource'}
+            {loading
+              ? 'Uploading…'
+              : formData.type !== 'Video' && !uploadConfig && !configError
+                ? 'Loading upload settings…'
+                : 'Submit Resource'}
           </button>
         </form>
-      </motion.div>
+      </div>
     </div>
   );
 };

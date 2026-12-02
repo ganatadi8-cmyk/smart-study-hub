@@ -11,80 +11,170 @@
   --color-error: #FF4D4D;
 }
 
+:root {
+  color-scheme: dark;
+  --bg-page: #0A192F;
+  --surface-glass: rgba(15, 29, 54, 0.78);
+  --surface-glass-hover: rgba(23, 42, 74, 0.88);
+  --border-glass: rgba(255, 255, 255, 0.14);
+  --text-main: #E2E8F0;
+  --text-muted: #CBD5E1;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-page: #F1F5F9;
+  --surface-glass: rgba(255, 255, 255, 0.92);
+  --surface-glass-hover: rgba(255, 255, 255, 1);
+  --border-glass: rgba(15, 23, 42, 0.14);
+  --text-main: #0F172A;
+  --text-muted: #334155;
+}
+
 @layer base {
+  html,
   body {
-    background-image: linear-gradient(rgba(10, 25, 47, 0.9), rgba(10, 25, 47, 0.9)), url('./assets/hero.png');
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+
+  body {
+    background-color: var(--bg-page);
+    background-image: linear-gradient(rgba(10, 25, 47, 0.92), rgba(10, 25, 47, 0.92)), url('./assets/hero.webp');
     background-size: cover;
     background-position: center;
-    background-attachment: fixed;
     background-repeat: no-repeat;
-    color: #CCD6F6; 
-    font-family: 'Inter', sans-serif;
+    color: var(--text-main);
+    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Inter', sans-serif;
     -webkit-font-smoothing: antialiased;
     min-height: 100vh;
     margin: 0;
-    transition: filter 0.5s ease, background-color 0.5s ease;
+    transition: background-color 0.25s ease, color 0.25s ease;
   }
 
-  body.verification-success {
-    background-image: linear-gradient(rgba(0, 20, 18, 0.9), rgba(0, 20, 18, 0.9)), url('./assets/hero.png');
+  :root[data-theme="light"] body {
+    background-image: linear-gradient(rgba(241, 245, 249, 0.94), rgba(241, 245, 249, 0.94)), url('./assets/hero.webp');
   }
 
-  body.verification-error {
-    filter: blur(2px) sepia(0.2) hue-rotate(-30deg);
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #38BDF8;
+    outline-offset: 2px;
   }
+
+  :root[data-theme="light"] a:focus-visible,
+  :root[data-theme="light"] button:focus-visible,
+  :root[data-theme="light"] input:focus-visible,
+  :root[data-theme="light"] select:focus-visible,
+  :root[data-theme="light"] textarea:focus-visible {
+    outline-color: #1D4ED8;
+  }
+}
+
+/* Light-mode readability adjustments for dark-first utility classes */
+:root[data-theme="light"] .text-white,
+:root[data-theme="light"] .text-gray-100,
+:root[data-theme="light"] .text-gray-200 {
+  color: #0F172A;
+}
+
+:root[data-theme="light"] .text-gray-300,
+:root[data-theme="light"] .text-gray-400,
+:root[data-theme="light"] .text-gray-500,
+:root[data-theme="light"] .text-slate-300,
+:root[data-theme="light"] .text-slate-400 {
+  color: #334155;
+}
+
+:root[data-theme="light"] .text-blue-400,
+:root[data-theme="light"] .text-blue-300 {
+  color: #1D4ED8;
+}
+
+:root[data-theme="light"] .text-purple-400,
+:root[data-theme="light"] .text-purple-300 {
+  color: #6D28D9;
+}
+
+:root[data-theme="light"] .text-yellow-500,
+:root[data-theme="light"] .text-yellow-400 {
+  color: #B45309;
+}
+
+:root[data-theme="light"] .text-green-400 {
+  color: #15803D;
+}
+
+:root[data-theme="light"] .text-red-300,
+:root[data-theme="light"] .text-red-400 {
+  color: #B91C1C;
+}
+
+:root[data-theme="light"] .bg-white\/5,
+:root[data-theme="light"] .bg-black\/20 {
+  background-color: rgba(15, 23, 42, 0.05);
+}
+
+:root[data-theme="light"] .border-white\/10,
+:root[data-theme="light"] .border-white\/5,
+:root[data-theme="light"] .border-white\/20 {
+  border-color: rgba(15, 23, 42, 0.16);
+}
+
+:root[data-theme="light"] .bg-gradient-to-r.text-white,
+:root[data-theme="light"] .bg-blue-600.text-white,
+:root[data-theme="light"] .bg-purple-600.text-white {
+  color: #FFFFFF;
 }
 
 @layer utilities {
   .glass {
-    @apply bg-white/5 backdrop-blur-xl border border-white/10 shadow-2xl rounded-2xl;
-    transition: all 0.3s ease-in-out;
+    background-color: var(--surface-glass);
+    backdrop-filter: blur(16px);
+    border: 1px solid var(--border-glass);
+    box-shadow: 0 12px 32px rgba(2, 6, 23, 0.25);
+    border-radius: 1rem;
+    transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
   }
 
   .glass:hover {
-    @apply bg-white/10 border-white/20 scale-[1.01];
-    box-shadow: 0 0 30px rgba(100, 255, 218, 0.15);
+    background-color: var(--surface-glass-hover);
+    border-color: rgba(100, 255, 218, 0.3);
   }
 
-  .neon-pulse {
-    animation: neon-pulse 2s infinite alternate;
-  }
-
-  @keyframes neon-pulse {
-    0% { box-shadow: 0 0 5px rgba(100, 255, 218, 0.2), inset 0 0 5px rgba(100, 255, 218, 0.1); border-color: rgba(100, 255, 218, 0.3); }
-    100% { box-shadow: 0 0 20px rgba(100, 255, 218, 0.6), inset 0 0 10px rgba(100, 255, 218, 0.3); border-color: rgba(100, 255, 218, 0.8); }
+  :root[data-theme="light"] .glass:hover {
+    border-color: rgba(29, 78, 216, 0.35);
+    box-shadow: 0 14px 34px rgba(15, 23, 42, 0.1);
   }
 
   .neon-glow {
-    text-shadow: 0 0 10px rgba(100, 255, 218, 0.8), 0 0 20px rgba(100, 255, 218, 0.3);
+    text-shadow: 0 0 10px rgba(100, 255, 218, 0.45);
+  }
+
+  :root[data-theme="light"] .neon-glow {
+    text-shadow: none;
   }
 
   .neon-border {
-    box-shadow: 0 0 15px rgba(0, 210, 255, 0.4), inset 0 0 10px rgba(0, 210, 255, 0.2);
-    border: 1px solid rgba(0, 210, 255, 0.5);
+    box-shadow: 0 0 15px rgba(0, 210, 255, 0.25);
+    border: 1px solid rgba(0, 210, 255, 0.45);
   }
 
   .floating {
-    animation: floating 3s ease-in-out infinite;
+    animation: floating 3.5s ease-in-out infinite;
   }
 
   @keyframes floating {
-    0% { transform: translateY(0px); }
-    50% { transform: translateY(-10px); }
-    100% { transform: translateY(0px); }
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-6px); }
   }
+}
 
-  .verified-badge {
-    @apply fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[100];
-    animation: badge-in 0.8s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
-  }
-
-  @keyframes badge-in {
-    0% { transform: translate(-50%, -40%) scale(0) rotate(-20deg); opacity: 0; }
-    100% { transform: translate(-50%, -50%) scale(1) rotate(0deg); opacity: 1; }
-  }
-
-  .tilt-shift-red {
-    filter: blur(4px) saturate(2) contrast(1.2) drop-shadow(0 0 20px rgba(255, 0, 0, 0.2));
+@media (prefers-reduced-motion: reduce) {
+  .floating {
+    animation: none;
   }
 }

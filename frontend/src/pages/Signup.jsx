@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { motion } from 'framer-motion';
+import { ErrorBanner } from '../components/StatusViews';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const Signup = () => {
   const [name, setName] = useState('');
@@ -10,21 +12,36 @@ const Signup = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  
+
   const { signup } = useAuth();
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
+    const trimmedName = name.trim();
+    const trimmedEmail = email.trim();
+
+    if (!trimmedName || trimmedName.length > 100) {
+      setError('Please enter your full name (1–100 characters).');
+      return;
+    }
+    if (!EMAIL_RE.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
     if (password !== confirmPassword) {
-      return setError('Passwords do not match');
+      setError('Passwords do not match.');
+      return;
     }
 
     try {
       setError('');
       setLoading(true);
-      await signup(email, password, name);
+      await signup(trimmedEmail, password, trimmedName);
       navigate('/dashboard');
     } catch (err) {
       setError(err.message || 'Failed to create an account.');
@@ -35,80 +52,99 @@ const Signup = () => {
   };
 
   return (
-    <div className="min-h-[calc(100vh-80px)] flex items-center justify-center p-4">
-      <motion.div 
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="glass w-full max-w-md p-8 rounded-2xl relative overflow-hidden"
-      >
-        <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-purple-500 to-pink-500"></div>
-        
-        <h2 className="text-3xl font-bold text-center mb-6 text-white">Create Account</h2>
-        
-        {error && <div className="bg-red-500/20 text-red-300 p-3 rounded-lg mb-6 text-sm border border-red-500/50">{error}</div>}
-        
-        <form onSubmit={handleSubmit} className="space-y-4">
+    <div className="min-h-[calc(100vh-140px)] flex items-center justify-center px-4 py-8">
+      <div className="glass w-full max-w-md p-6 sm:p-8 rounded-2xl relative overflow-hidden">
+        <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-purple-500 to-pink-500" />
+
+        <h1 className="text-2xl sm:text-3xl font-bold text-center mb-6 text-white">Create Account</h1>
+
+        <div className="mb-5">
+          <ErrorBanner message={error} />
+        </div>
+
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <div>
-            <label className="block text-gray-300 text-sm font-medium mb-1">Full Name</label>
-            <input 
-              type="text" 
+            <label htmlFor="signup-name" className="block text-slate-200 text-sm font-medium mb-1.5">
+              Full Name
+            </label>
+            <input
+              id="signup-name"
+              type="text"
+              autoComplete="name"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-transparent transition-all"
-              placeholder="John Doe"
+              className="w-full min-h-[44px] bg-white/5 border border-white/15 rounded-lg px-4 py-2.5 text-white placeholder-slate-400"
+              placeholder="Ganapathi Tadi"
             />
           </div>
           <div>
-            <label className="block text-gray-300 text-sm font-medium mb-1">Email</label>
-            <input 
-              type="email" 
+            <label htmlFor="signup-email" className="block text-slate-200 text-sm font-medium mb-1.5">
+              Email
+            </label>
+            <input
+              id="signup-email"
+              type="email"
+              autoComplete="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-transparent transition-all"
+              className="w-full min-h-[44px] bg-white/5 border border-white/15 rounded-lg px-4 py-2.5 text-white placeholder-slate-400"
               placeholder="Enter your email"
             />
           </div>
           <div>
-            <label className="block text-gray-300 text-sm font-medium mb-1">Password</label>
-            <input 
+            <label htmlFor="signup-password" className="block text-slate-200 text-sm font-medium mb-1.5">
+              Password (minimum 8 characters)
+            </label>
+            <input
+              id="signup-password"
               type="password"
+              autoComplete="new-password"
               minLength={8}
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-transparent transition-all"
+              className="w-full min-h-[44px] bg-white/5 border border-white/15 rounded-lg px-4 py-2.5 text-white placeholder-slate-400"
               placeholder="Create a password"
             />
           </div>
           <div>
-            <label className="block text-gray-300 text-sm font-medium mb-1">Confirm Password</label>
-            <input 
+            <label htmlFor="signup-confirm" className="block text-slate-200 text-sm font-medium mb-1.5">
+              Confirm Password
+            </label>
+            <input
+              id="signup-confirm"
               type="password"
+              autoComplete="new-password"
               minLength={8}
               required
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-transparent transition-all"
+              className="w-full min-h-[44px] bg-white/5 border border-white/15 rounded-lg px-4 py-2.5 text-white placeholder-slate-400"
               placeholder="Confirm your password"
             />
           </div>
-          <p className="text-sm text-gray-400">New accounts are students. Faculty access is assigned by an administrator.</p>
-          
-          <button 
+          <p className="text-sm text-slate-300">
+            New accounts start as students. Faculty access is assigned by an administrator.
+          </p>
+
+          <button
             disabled={loading}
-            type="submit" 
-            className="w-full bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-bold py-3 px-4 rounded-lg transition-all transform hover:scale-[1.02] disabled:opacity-50 disabled:hover:scale-100 mt-2"
+            type="submit"
+            className="w-full min-h-[48px] bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-bold py-3 px-4 rounded-lg transition-all disabled:opacity-50"
           >
-            {loading ? 'Creating Account...' : 'Sign Up'}
+            {loading ? 'Creating Account…' : 'Sign Up'}
           </button>
         </form>
-        
-        <div className="mt-6 text-center text-sm text-gray-400">
-          Already have an account? <Link to="/login" className="text-purple-400 hover:text-purple-300 hover:underline">Log in</Link>
+
+        <div className="mt-6 text-center text-sm text-slate-300">
+          Already have an account?{' '}
+          <Link to="/login" className="text-purple-400 hover:text-purple-300 underline underline-offset-4 py-2 inline-block">
+            Log in
+          </Link>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 };

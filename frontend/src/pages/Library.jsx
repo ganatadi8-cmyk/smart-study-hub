@@ -2,7 +2,7 @@ import { apiUrl } from '../services/api';
 import React, { useState, useEffect } from 'react';
 import ResourceCard from '../components/ResourceCard';
 import SearchBar from '../components/SearchBar';
-import { motion } from 'framer-motion';
+import { EmptyState, ErrorBanner, LoadingSpinner } from '../components/StatusViews';
 
 const Library = () => {
   const [resources, setResources] = useState([]);
@@ -18,11 +18,11 @@ const Library = () => {
     setError('');
     try {
       const response = await fetch(apiUrl('/resources'));
-      if (!response.ok) throw new Error('Failed to fetch resources');
+      if (!response.ok) throw new Error('Failed to fetch resources.');
       const data = await response.json();
       setResources(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.error("Error fetching resources:", err);
+      console.error('Error fetching resources:', err);
       setError('Failed to load resources. Please try again later.');
     } finally {
       setLoading(false);
@@ -45,24 +45,25 @@ const Library = () => {
   });
 
   return (
-    <div className="max-w-7xl mx-auto px-6 py-10">
-      <div className="text-center mb-12">
-        <h1 className="text-4xl md:text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-500 mb-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
+      <div className="text-center mb-10">
+        <h1 className="text-3xl sm:text-5xl font-extrabold text-white mb-6">
           Resource Library
         </h1>
         <SearchBar onSearch={setSearchTerm} />
       </div>
 
-      {/* Categories Filter */}
-      <div className="flex flex-wrap justify-center gap-3 mb-12">
-        {categories.map(category => (
+      <div className="flex flex-wrap justify-center gap-2.5 mb-10" role="group" aria-label="Filter by resource type">
+        {categories.map((category) => (
           <button
             key={category}
+            type="button"
             onClick={() => setActiveFilter(category)}
-            className={`px-5 py-2 rounded-full text-sm font-medium transition-all ${
-              activeFilter === category 
-                ? 'bg-blue-600 text-white shadow-[0_0_15px_rgba(37,99,235,0.5)]' 
-                : 'bg-white/5 text-gray-400 hover:bg-white/10 border border-white/10'
+            aria-pressed={activeFilter === category}
+            className={`min-h-[44px] px-5 py-2 rounded-full text-sm font-semibold transition-all ${
+              activeFilter === category
+                ? 'bg-blue-600 text-white shadow-[0_0_15px_rgba(37,99,235,0.45)]'
+                : 'bg-white/5 text-slate-300 hover:bg-white/10 border border-white/15'
             }`}
           >
             {category}
@@ -71,41 +72,38 @@ const Library = () => {
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-20">
-          <div className="w-12 h-12 border-4 border-blue-500/30 border-t-blue-500 rounded-full animate-spin"></div>
-        </div>
+        <LoadingSpinner label="Loading study resources…" />
       ) : error ? (
-        <div className="glass text-center py-12 px-6 rounded-2xl mx-auto max-w-2xl text-red-400">
-          <p className="mb-4">{error}</p>
-          <button
-            type="button"
-            onClick={fetchResources}
-            className="px-6 py-2 bg-blue-600/20 text-blue-400 rounded-lg hover:bg-blue-600/30 transition-colors border border-blue-500/30"
-          >
-            Retry
-          </button>
+        <div className="max-w-2xl mx-auto">
+          <ErrorBanner message={error} onRetry={fetchResources} />
         </div>
       ) : filteredResources.length === 0 ? (
-        <div className="glass text-center py-20 rounded-2xl mx-auto max-w-2xl">
-          <p className="text-gray-400 text-lg">No resources found matching your criteria.</p>
+        <div className="max-w-2xl mx-auto">
+          <EmptyState
+            title="No matching resources"
+            description="No resources matched your search or category filter."
+            action={
+              (term || activeFilter !== 'All') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchTerm('');
+                    setActiveFilter('All');
+                  }}
+                  className="min-h-[44px] px-6 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/15 font-medium"
+                >
+                  Reset Filters
+                </button>
+              )
+            }
+          />
         </div>
       ) : (
-        <motion.div 
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
-        >
-          {filteredResources.map((resource, i) => (
-            <motion.div
-              key={resource.id}
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: i * 0.05 }}
-            >
-              <ResourceCard resource={resource} />
-            </motion.div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+          {filteredResources.map((resource) => (
+            <ResourceCard key={resource.id} resource={resource} />
           ))}
-        </motion.div>
+        </div>
       )}
     </div>
   );

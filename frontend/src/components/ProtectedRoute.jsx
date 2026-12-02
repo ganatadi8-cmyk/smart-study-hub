@@ -1,12 +1,19 @@
 import React from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { ErrorBanner, LoadingSpinner } from './StatusViews';
 
 const ProtectedRoute = ({ children, allowedRoles }) => {
   const { currentUser, loading, authError } = useAuth();
 
-  if (loading) return <p className="p-8 text-center">Loading your account…</p>;
-  if (authError) return <div role="alert" className="p-8 text-center">{authError}<button className="ml-4 underline" onClick={() => window.location.reload()}>Retry</button></div>;
+  if (loading) return <LoadingSpinner label="Checking your session…" />;
+  if (authError) {
+    return (
+      <div className="max-w-xl mx-auto p-6">
+        <ErrorBanner message={authError} onRetry={() => window.location.reload()} />
+      </div>
+    );
+  }
   if (!currentUser) {
     return <Navigate to="/login" />;
   }

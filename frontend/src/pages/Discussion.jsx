@@ -1,7 +1,7 @@
 import { apiUrl } from '../services/api';
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { motion } from 'framer-motion';
+import { EmptyState, ErrorBanner, LoadingSpinner } from '../components/StatusViews';
 
 const Discussion = () => {
   const { currentUser } = useAuth();
@@ -19,7 +19,7 @@ const Discussion = () => {
       const data = await response.json();
       setDiscussions(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.error("Error fetching discussions", err);
+      console.error('Error fetching discussions', err);
       setError(err.message || 'Unable to load discussions.');
     } finally {
       setLoading(false);
@@ -33,10 +33,14 @@ const Discussion = () => {
   const handlePostQuestion = async (e) => {
     e.preventDefault();
     if (!currentUser) {
-      setError("Please sign in to post questions.");
+      setError('Please sign in to post questions.');
       return;
     }
-    if (!newQuestion.trim()) return;
+    const trimmed = newQuestion.trim();
+    if (!trimmed) {
+      setError('Please enter a question before posting.');
+      return;
+    }
 
     setError('');
     try {
@@ -45,9 +49,9 @@ const Discussion = () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ question: newQuestion })
+        body: JSON.stringify({ question: trimmed }),
       });
 
       const data = await response.json().catch(() => ({}));
@@ -55,18 +59,22 @@ const Discussion = () => {
       setNewQuestion('');
       fetchDiscussions();
     } catch (err) {
-      console.error("Error posting question:", err);
+      console.error('Error posting question:', err);
       setError(err.message || 'Failed to post question.');
     }
   };
 
-  const handlePostReply = async (discussionId) => {
+  const handlePostReply = async (e, discussionId) => {
+    e.preventDefault();
     if (!currentUser) {
-      setError("Please sign in to reply.");
+      setError('Please sign in to reply.');
       return;
     }
-    const message = replyText[discussionId];
-    if (!message?.trim()) return;
+    const message = (replyText[discussionId] || '').trim();
+    if (!message) {
+      setError('Please write a reply before submitting.');
+      return;
+    }
 
     setError('');
     try {
@@ -75,59 +83,54 @@ const Discussion = () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ message })
+        body: JSON.stringify({ message }),
       });
 
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Failed to post reply.');
-      setReplyText(prev => ({ ...prev, [discussionId]: '' }));
+      setReplyText((prev) => ({ ...prev, [discussionId]: '' }));
       fetchDiscussions();
     } catch (err) {
-      console.error("Error posting reply:", err);
+      console.error('Error posting reply:', err);
       setError(err.message || 'Failed to post reply.');
     }
   };
 
   if (loading) {
-    return (
-      <div className="flex justify-center items-center min-h-[calc(100vh-80px)]">
-        <div className="w-12 h-12 border-4 border-purple-500/30 border-t-purple-500 rounded-full animate-spin"></div>
-      </div>
-    );
+    return <LoadingSpinner label="Loading forum discussions…" />;
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-6 py-10 min-h-[calc(100vh-80px)]">
-      <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="mb-10 text-center">
-        <h1 className="text-4xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-500 mb-2">
-          Community Forum
-        </h1>
-        <p className="text-gray-400">Ask questions, share knowledge, and discuss topics with peers and faculty.</p>
-      </motion.div>
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10 min-h-[calc(100vh-140px)]">
+      <div className="mb-8 text-center">
+        <h1 className="text-3xl sm:text-4xl font-bold text-white mb-2">Community Forum</h1>
+        <p className="text-slate-300">Ask questions, share knowledge, and discuss topics with peers and faculty.</p>
+      </div>
 
-      {error && (
-        <div role="alert" className="bg-red-500/20 text-red-300 p-4 rounded-xl mb-6 border border-red-500/40 text-sm">
-          {error}
-        </div>
-      )}
+      <div className="mb-6">
+        <ErrorBanner message={error} onRetry={discussions.length === 0 ? fetchDiscussions : undefined} />
+      </div>
 
-      {/* Post new question */}
-      <div className="glass p-6 rounded-2xl mb-10 border border-white/10 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-purple-500 rounded-full mix-blend-multiply filter blur-3xl opacity-10"></div>
-        <form onSubmit={handlePostQuestion} className="relative z-10">
+      <div className="glass p-5 sm:p-6 rounded-2xl mb-8 border border-white/15">
+        <form onSubmit={handlePostQuestion} noValidate>
+          <label htmlFor="forum-new-question" className="block text-sm font-medium text-slate-200 mb-2">
+            Start a new discussion
+          </label>
           <textarea
+            id="forum-new-question"
             value={newQuestion}
             onChange={(e) => setNewQuestion(e.target.value)}
-            className="w-full bg-white/5 border border-white/10 rounded-xl p-4 text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500 transition-all custom-scrollbar min-h-[100px]"
-            placeholder="What's your question?"
-          ></textarea>
-          <div className="flex justify-end mt-4">
-            <button 
-              type="submit" 
+            maxLength={4000}
+            className="w-full bg-white/5 border border-white/15 rounded-xl p-4 text-white placeholder-slate-400 min-h-[100px]"
+            placeholder={currentUser ? "What's your question?" : 'Sign in to ask a question…'}
+          />
+          <div className="flex justify-end mt-3">
+            <button
+              type="submit"
               disabled={!newQuestion.trim()}
-              className="bg-purple-600 hover:bg-purple-500 disabled:bg-gray-700 disabled:text-gray-500 text-white px-6 py-2 rounded-lg font-medium transition-colors"
+              className="min-h-[44px] bg-purple-600 hover:bg-purple-500 disabled:bg-slate-700 disabled:text-slate-400 text-white px-6 py-2.5 rounded-lg font-semibold transition-colors"
             >
               Post Question
             </button>
@@ -135,89 +138,95 @@ const Discussion = () => {
         </form>
       </div>
 
-      {/* Discussion Threads */}
       <div className="space-y-6">
-        {discussions.map(discussion => (
-          <motion.div 
-            key={discussion.id}
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            className="glass rounded-2xl border border-white/10 overflow-hidden"
-          >
-            {/* Main Question */}
-            <div className="p-6 border-b border-white/5 bg-white/5">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center text-white font-bold text-lg shadow-lg">
-                    {(discussion.user || 'A').charAt(0).toUpperCase()}
-                  </div>
-                  <div>
-                    <h3 className="text-white font-semibold">{discussion.user || 'Anonymous'}</h3>
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                        discussion.role === 'Admin' ? 'bg-red-500/20 text-red-400' :
-                        discussion.role === 'Faculty' ? 'bg-yellow-500/20 text-yellow-400' :
-                        'bg-blue-500/20 text-blue-400'
-                      }`}>
-                        {discussion.role}
-                      </span>
-                      <span className="text-gray-500">• {new Date(discussion.timestamp).toLocaleString()}</span>
-                    </div>
+        {discussions.map((discussion) => (
+          <article key={discussion.id} className="glass rounded-2xl border border-white/15 overflow-hidden">
+            <div className="p-5 sm:p-6 border-b border-white/10 bg-white/5">
+              <div className="flex items-center gap-3 mb-3">
+                <div className="w-10 h-10 shrink-0 rounded-full bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center text-white font-bold text-lg">
+                  {(discussion.user || 'A').charAt(0).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-white font-semibold truncate">{discussion.user || 'Anonymous'}</h2>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider ${
+                        discussion.role === 'Admin'
+                          ? 'bg-red-500/20 text-red-300'
+                          : discussion.role === 'Faculty'
+                            ? 'bg-yellow-500/20 text-yellow-300'
+                            : 'bg-blue-500/20 text-blue-300'
+                      }`}
+                    >
+                      {discussion.role}
+                    </span>
+                    <span className="text-slate-300">• {new Date(discussion.timestamp).toLocaleString()}</span>
                   </div>
                 </div>
               </div>
-              <p className="text-gray-200 text-lg leading-relaxed whitespace-pre-line ml-13 pl-13">
+              <p className="text-slate-100 text-base sm:text-lg leading-relaxed whitespace-pre-line">
                 {discussion.question}
               </p>
             </div>
 
-            {/* Replies Section */}
-            <div className="p-6 bg-black/20">
-              <div className="space-y-4 mb-6 ml-6 pl-6 border-l-2 border-white/10">
-                {discussion.replies?.map((reply, index) => (
-                  <div key={reply.id || index} className="bg-white/5 p-4 rounded-xl border border-white/5 relative group">
-                    <div className="flex items-center gap-2 mb-2">
-                      <span className="text-white font-medium text-sm">{reply.user}</span>
-                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
-                        reply.role === 'Admin' ? 'bg-red-500/20 text-red-400' :
-                        reply.role === 'Faculty' ? 'bg-yellow-500/20 text-yellow-400' :
-                        'bg-blue-500/20 text-blue-400'
-                      }`}>
-                        {reply.role}
-                      </span>
-                      <span className="text-gray-500 text-xs text-nowrap">• {new Date(reply.timestamp).toLocaleString()}</span>
+            <div className="p-5 sm:p-6 bg-black/20">
+              {discussion.replies?.length > 0 && (
+                <div className="space-y-3 mb-5 ml-2 sm:ml-6 pl-3 sm:pl-5 border-l-2 border-white/15">
+                  {discussion.replies.map((reply, index) => (
+                    <div key={reply.id || index} className="bg-white/5 p-3.5 sm:p-4 rounded-xl border border-white/10">
+                      <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                        <span className="text-white font-medium text-sm">{reply.user || 'Anonymous'}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                            reply.role === 'Admin'
+                              ? 'bg-red-500/20 text-red-300'
+                              : reply.role === 'Faculty'
+                                ? 'bg-yellow-500/20 text-yellow-300'
+                                : 'bg-blue-500/20 text-blue-300'
+                          }`}
+                        >
+                          {reply.role}
+                        </span>
+                        <span className="text-slate-300 text-xs">• {new Date(reply.timestamp).toLocaleString()}</span>
+                      </div>
+                      <p className="text-slate-200 text-sm whitespace-pre-line">{reply.message}</p>
                     </div>
-                    <p className="text-gray-300 text-sm whitespace-pre-line">{reply.message}</p>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
 
-              {/* Reply Input */}
-              <div className="flex gap-3 ml-6">
-                <input 
+              <form onSubmit={(e) => handlePostReply(e, discussion.id)} className="flex flex-col sm:flex-row gap-2.5 sm:ml-6">
+                <label htmlFor={`reply-${discussion.id}`} className="sr-only">
+                  Reply to {discussion.user || 'Anonymous'}
+                </label>
+                <input
+                  id={`reply-${discussion.id}`}
                   type="text"
                   value={replyText[discussion.id] || ''}
                   onChange={(e) => setReplyText({ ...replyText, [discussion.id]: e.target.value })}
-                  placeholder={currentUser ? "Write a reply..." : "Please login to reply"}
+                  placeholder={currentUser ? 'Write a reply...' : 'Please login to reply'}
                   disabled={!currentUser}
-                  className="flex-1 bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 transition-colors"
+                  maxLength={4000}
+                  className="flex-1 min-h-[44px] bg-white/5 border border-white/15 rounded-lg px-4 py-2 text-sm text-white placeholder-slate-400"
                 />
-                <button 
-                  onClick={() => handlePostReply(discussion.id)}
+                <button
+                  type="submit"
                   disabled={!replyText[discussion.id]?.trim() || !currentUser}
-                  className="bg-purple-600 hover:bg-purple-500 disabled:bg-gray-700 disabled:text-gray-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+                  className="min-h-[44px] bg-purple-600 hover:bg-purple-500 disabled:bg-slate-700 disabled:text-slate-400 text-white px-5 py-2 rounded-lg text-sm font-semibold transition-colors shrink-0"
                 >
                   Reply
                 </button>
-              </div>
+              </form>
             </div>
-          </motion.div>
+          </article>
         ))}
+
         {discussions.length === 0 && (
-          <div className="text-center py-20 text-gray-500 glass rounded-2xl">
-            No discussions yet. Be the first to start a conversation!
-          </div>
+          <EmptyState
+            icon="💬"
+            title="No discussions yet"
+            description="Be the first to ask a question or start a study thread."
+          />
         )}
       </div>
     </div>

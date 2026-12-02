@@ -7,17 +7,19 @@ export const API_BASE_URL = (
 export const apiUrl = (path) => `${API_BASE_URL}${path}`;
 
 export const getStoredToken = () => {
+  if (typeof window === 'undefined') return '';
   try {
-    return localStorage.getItem(TOKEN_KEY) || '';
+    return window.localStorage.getItem(TOKEN_KEY) || '';
   } catch {
     return '';
   }
 };
 
 export const setStoredToken = (token) => {
+  if (typeof window === 'undefined') return;
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    if (token) window.localStorage.setItem(TOKEN_KEY, token);
+    else window.localStorage.removeItem(TOKEN_KEY);
   } catch {
     // Ignore storage errors in restricted browser contexts.
   }
